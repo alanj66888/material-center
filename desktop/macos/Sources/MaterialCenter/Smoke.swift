@@ -32,6 +32,13 @@ extension LibraryModel {
             try await until { self.total == 3 && self.folders.count == 1 }
             checks.append("SwiftUI 应用启动后索引已有文件夹")
             guard let root = currentLibrary, let folder = folders.first else { throw LibraryError(message: "缺少目录。") }
+            guard let snapshot = catalog,
+                  let matches = SidebarFolderMatches.find(SidebarFolderMatches.query("\(root.name)\\\(folder.folder)"),
+                                                          roots: snapshot.roots, directories: snapshot.directories),
+                  matches.folders[root.id]?.contains(where: { $0.folder == folder.folder }) == true else {
+                throw LibraryError(message: "侧栏未按素材库与相对路径找到文件夹。")
+            }
+            checks.append("侧栏可用素材库名称和相对路径定位文件夹")
             let rootView = viewID
             openFolder(root: root.id, folder: folder.folder)
             try await until { self.total == 2 && self.asset(at: 0) != nil }

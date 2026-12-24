@@ -35,6 +35,31 @@ struct FolderBranch: Identifiable {
     var id: String { folder.id }
 }
 
+struct SidebarFolderMatches {
+    let libraries: Set<Int>
+    let folders: [Int: [CatalogFolder]]
+
+    static func query(_ text: String) -> String {
+        text.trimmingCharacters(in: .whitespacesAndNewlines).replacingOccurrences(of: "\\", with: "/")
+    }
+
+    static func find(_ query: String, roots: [Library], directories: [CatalogFolder]) -> Self? {
+        var matches: [Int: [CatalogFolder]] = [:]
+        let byID = Dictionary(uniqueKeysWithValues: roots.map { ($0.id, $0.name) })
+        let usePath = query.contains("/")
+        let libraries = Set(byID.filter { $0.value.localizedStandardContains(query) }.keys)
+        for folder in directories {
+            guard !Task.isCancelled else { return nil }
+            guard folder.folder != ".", let library = byID[folder.root] else { continue }
+            let candidate = usePath ? "\(library)/\(folder.folder)" : folder.name
+            if candidate.localizedStandardContains(query) {
+                matches[folder.root, default: []].append(folder)
+            }
+        }
+        return Self(libraries: libraries, folders: matches)
+    }
+}
+
 struct Catalog: Decodable {
     let roots: [Library]
     var directoryEntries: [CatalogFolder]?

@@ -91,6 +91,16 @@ struct WorkspaceView: View {
     @State private var quickTarget: Int?
     @State private var quickWarmup = QuickPreviewWarmup()
     @State private var receivingFolders = false
+    @State private var folderSearch = ""
+    @State private var tagSearch = ""
+    @State private var folderMatches: SidebarFolderMatches?
+    @State private var matchedFolderSearch: FolderSearchRequest?
+
+    private struct FolderSearchRequest: Equatable {
+        let query: String
+        let revision: String?
+        let hasDirectories: Bool
+    }
 
     private struct Input: Identifiable {
         let title: String
@@ -342,13 +352,26 @@ struct WorkspaceView: View {
         .padding(.horizontal, 12).padding(.vertical, 5)
     }
 
-    @ViewBuilder private var sidebar: some View {
-        if let catalog = model.catalog, !catalog.tags.isEmpty {
-            VSplitView {
-                librarySidebar.frame(minHeight: 76)
+    private var folderSearchRequest: FolderSearchRequest {
+        FolderSearchRequest(query: SidebarFolderMatches.query(folderSearch),
+                            revision: model.catalog?.directoryRevision.map(String.init) ?? model.catalog?.browseRevisions["items"],
+                            hasDirectories: model.catalog?.directoryEntries != nil)
+    }
+
+    private var sidebar: some View {
+        let tags = model.catalog?.tags ?? []
+        let query = tagSearch.trimmingCharacters(in: .whitespacesAndNewlines)
+        let shownTags = query.isEmpty ? tags : tags.filter { $0.tag.localizedStandardContains(query) }
+        return VSplitView {
+            directorySidebar.frame(minHeight: 100)
+            VStack(spacing: 0) {
+                sidebarSearch("筛选标签", text: $tagSearch)
                 List {
                     Section("标签") {
-                        ForEach(catalog.tags) { tag in
+                        if shownTags.isEmpty {
+                            Text(query.isEmpty ? "暂无标签" : "未找到匹配的标签").font(.caption).foregroundStyle(.secondary)
+                        }
+                        ForEach(shownTags) { tag in
                             sidebarRow(tag.tag, symbol: "tag", count: tag.count,
                                        active: model.route.mode == "tag" && model.route.folder == tag.tag) {
                                 model.navigate(Route(folder: tag.tag, mode: "tag"))
@@ -357,10 +380,103 @@ struct WorkspaceView: View {
                     }
                 }
                 .listStyle(.sidebar)
-                .frame(minHeight: 72, idealHeight: 150)
+            }
+            .frame(minHeight: 82, idealHeight: 160)
+        }
+        .navigationTitle("素材中心")
+    }
+
+    private var directorySidebar: some View {
+        let request = folderSearchRequest
+        let searching = !request.query.isEmpty
+        return VStack(spacing: 0) {
+            sidebarSearch("搜索文件夹", text: $folderSearch)
+            ZStack {
+                // 保留原目录树实例，使搜索结束时展开状态和滚动位置仍在。
+                librarySidebar.opacity(searching ? 0 : 1)
+                    .allowsHitTesting(!searching).accessibilityHidden(searching)
+                if searching { folderSearchResults(request) }
+            }
+        }
+        .task(id: request) { await findSidebarFolders(request) }
+    }
+
+    private func sidebarSearch(_ title: String, text: Binding<String>) -> some View {
+        HStack(spacing: 6) {
+            Image(systemName: "magnifyingglass").foregroundStyle(.secondary).accessibilityHidden(true)
+            TextField(title, text: text).textFieldStyle(.plain).accessibilityLabel(Text(title))
+            if !text.wrappedValue.isEmpty {
+                Button {
+                    text.wrappedValue = ""
+                } label: {
+                    Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("清除\(title)")
+            }
+        }
+        .padding(.vertical, 6)
+        .padding(.horizontal, 8)
+        .background(.quaternary, in: RoundedRectangle(cornerRadius: 7))
+        .padding(.horizontal, 8)
+        .padding(.vertical, 5)
+    }
+
+    private func findSidebarFolders(_ request: FolderSearchRequest) async {
+        guard !request.query.isEmpty, let catalog = model.catalog else {
+            folderMatches = nil
+            matchedFolderSearch = nil
+            return
+        }
+        try? await Task.sleep(for: .milliseconds(120))
+        guard !Task.isCancelled else { return }
+        let search = Task.detached(priority: .userInitiated) {
+            SidebarFolderMatches.find(request.query, roots: catalog.roots, directories: catalog.directories)
+        }
+        let matches = await withTaskCancellationHandler {
+            await search.value
+        } onCancel: {
+            search.cancel()
+        }
+        guard !Task.isCancelled, request == folderSearchRequest else { return }
+        folderMatches = matches
+        matchedFolderSearch = request
+    }
+
+    @ViewBuilder private func folderSearchResults(_ request: FolderSearchRequest) -> some View {
+        if matchedFolderSearch == request, let folderMatches {
+            let roots = (model.catalog?.roots ?? []).filter {
+                folderMatches.libraries.contains($0.id) || folderMatches.folders[$0.id] != nil
+            }
+            if roots.isEmpty {
+                Text("未找到匹配的文件夹").font(.caption).foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                List {
+                    ForEach(roots) { library in
+                        Section(library.name) {
+                            if folderMatches.libraries.contains(library.id) {
+                                sidebarRow(library.name, symbol: library.available == false ? "externaldrive.badge.exclamationmark" : "externaldrive",
+                                           count: library.count,
+                                           active: model.route.root == library.id && model.route.folder.isEmpty) {
+                                    model.openFolder(root: library.id, folder: "")
+                                }
+                            }
+                            ForEach(folderMatches.folders[library.id] ?? []) { folder in
+                                sidebarRow(folder.name, symbol: "folder", count: folder.count,
+                                           active: model.route.root == folder.root && model.route.folder == folder.folder,
+                                           detail: folder.parent.isEmpty ? nil : folder.parent) {
+                                    model.openFolder(root: folder.root, folder: folder.folder)
+                                }
+                            }
+                        }
+                    }
+                }
+                .listStyle(.sidebar)
             }
         } else {
-            librarySidebar
+            ProgressView().controlSize(.small).accessibilityLabel("正在搜索文件夹")
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
     }
 
@@ -412,16 +528,26 @@ struct WorkspaceView: View {
             }
         }
         .listStyle(.sidebar)
-        .navigationTitle("素材中心")
     }
 
-    private func sidebarRow(_ name: String, symbol: String, count: Int?, active: Bool, action: @escaping () -> Void) -> some View {
+    private func sidebarRow(_ name: String, symbol: String, count: Int?, active: Bool,
+                            detail: String? = nil, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             HStack {
-                Label(name, systemImage: symbol).lineLimit(1)
+                Label {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(name).lineLimit(1)
+                        if let detail {
+                            Text(detail).font(.caption2).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+                        }
+                    }
+                } icon: {
+                    Image(systemName: symbol)
+                }
                 Spacer(minLength: 4)
                 if let count {
                     Text(count.formatted()).font(.caption).monospacedDigit().foregroundStyle(.secondary)
+                        .fixedSize(horizontal: true, vertical: false)
                 }
             }
             .contentShape(Rectangle())
