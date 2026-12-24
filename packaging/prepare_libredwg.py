@@ -78,7 +78,7 @@ def prepare(target):
             subprocess.run(["make", "-j", jobs, "-C", "src", "libredwg.la"], cwd=tree, env=env, check=True)
             subprocess.run(["make", "-j", jobs, "-C", "programs", "dwg2dxf"], cwd=tree, env=env, check=True)
             shutil.copy2(tree / "programs/dwg2dxf", stage / "dwg2dxf")
-            subprocess.run(["lipo", "-verify_arch", "arm64", str(stage / "dwg2dxf")], check=True)
+            subprocess.run(["lipo", str(stage / "dwg2dxf"), "-verify_arch", "arm64"], check=True)
         if (target == "win-x64" and os.name == "nt") or target == "mac-arm64":
             subprocess.run([str(stage / FILES[target][0]), "--version"], check=True, timeout=15)
         shutil.copy2(source, stage / SOURCE)
