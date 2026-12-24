@@ -1,10 +1,15 @@
 """Read-only font specimens and bounded raster previews for vector documents."""
+from contextlib import closing
 import gzip
 import io
 from pathlib import Path
 import threading
 
-GRAPHICS = frozenset({"pdf", "ai", "eps", "ps", "svg", "svgz", "xps", "oxps"})
+from design_previews import ILLUSTRATOR, DesignPreviewUnavailable, parse_project_xml
+
+POSTSCRIPT = frozenset({"eps", "epsf", "ps"})
+GRAPHICS = ILLUSTRATOR | POSTSCRIPT | {"pdf", "svg", "svgz", "xps", "oxps"}
+PAGED_GRAPHICS = ILLUSTRATOR | {"pdf"}
 FONT_FORMATS = frozenset({"ttf", "otf", "ttc", "woff", "woff2"})
 DOCUMENT_LOCK = (
     threading.Lock()
@@ -102,20 +107,9 @@ def render_font(file, output):
     image.save(output, "JPEG", quality=90)
 
 
-def svg_source(file):
+def sanitize_svg(root):
     import re
-    import xml.etree.ElementTree as ET
 
-    limit = 16 * 1024 * 1024
-    if file["ext"] == "svgz":
-        with gzip.open(file["path"], "rb") as source:
-            data = source.read(limit + 1)
-    else:
-        with open(file["path"], "rb") as source:
-            data = source.read(limit + 1)
-    if len(data) > limit or b"<!DOCTYPE" in data.upper() or b"<!ENTITY" in data.upper():
-        raise ValueError("SVG 内容过大或含有不支持的实体声明")
-    root = ET.fromstring(data)
     if root.tag.split("}")[-1] != "svg":
         raise ValueError("文件不是有效 SVG")
 
@@ -149,6 +143,20 @@ def svg_source(file):
                 or unsafe(value)
             ):
                 del parent.attrib[key]
+
+
+def svg_source(file):
+    import re
+    import xml.etree.ElementTree as ET
+
+    limit = 16 * 1024 * 1024
+    opener = gzip.open if file["ext"] == "svgz" else open
+    with opener(file["path"], "rb") as source:
+        data = source.read(limit + 1)
+    if len(data) > limit or b"<!DOCTYPE" in data.upper() or b"<!ENTITY" in data.upper():
+        raise ValueError("SVG 内容过大或含有不支持的实体声明")
+    root = ET.fromstring(data)
+    sanitize_svg(root)
     box = re.split(r"[\s,]+", root.attrib.get("viewBox", "").strip())
     try:
         view = tuple(map(float, box))
@@ -186,6 +194,83 @@ def svg_source(file):
 def is_pdf(file):
     with open(file["path"], "rb") as source:
         return b"%PDF-" in source.read(1024)
+
+
+def illustrator_placeholder(document):
+    # Illustrator 在关闭兼容选项时仍写入 PDF 容器。识别 Adobe 生成的说明页，保留正常的一页画板。
+    if len(document) != 1 or "illustrator" not in (document.get_metadata_value("Creator") or "").lower():
+        return False
+    from ctypes import create_string_buffer
+    from hashlib import sha256
+    from pypdfium2.raw import FPDFPage_GetRawThumbnailData
+
+    with closing(document[0]) as page:
+        size = FPDFPage_GetRawThumbnailData(page, None, 0)
+        if size == 139:
+            data = create_string_buffer(size)
+            if FPDFPage_GetRawThumbnailData(page, data, size) == size:
+                # Illustrator 2025 的固定灰色说明图标，与作品画面和界面语言无关。
+                if sha256(data.raw).hexdigest() == "c7f75a634185cedca866b21c592c8d4a99bc296dadfd88ff9a19726c5aff2261":
+                    return True
+        with closing(page.get_textpage()) as text_page:
+            if not 0 < text_page.count_chars() <= 2000:
+                return False
+            text = "".join(char for char in text_page.get_text_bounded().casefold() if char.isalnum())
+    phrases = (
+        "thisadobeillustratorfilewassavedwithoutpdfcontent", "adobeillustratorfilethatwassavedwithoutpdfcontent",
+        "未包含pdf内容", "未包含pdf內容",
+        "pdfコンテンツを含めずに保存", "pdf콘텐츠없이저장",
+    )
+    return len(text) <= 1600 and "adobeillustrator" in text and any(phrase in text for phrase in phrases)
+
+
+def illustrator_thumbnail(file):
+    """读取 Illustrator 文档级 XMP 缩略图，避开 PDF 提示页和私有工程流。"""
+    import re
+
+    namespaces = {
+        "xmp": "http://ns.adobe.com/xap/1.0/",
+        "image": "http://ns.adobe.com/xap/1.0/g/img/",
+        "rdf": "http://www.w3.org/1999/02/22-rdf-syntax-ns#",
+    }
+    pattern = rb"<\?xpacket begin=.*?<\?xpacket end=['\"][wr]['\"]\?>"
+    data = b""
+    with open(file["path"], "rb") as source:
+        for limit in (128 * 1024, 4 * 1024**2):
+            data += source.read(limit - len(data))
+            for packet in re.finditer(pattern, data, re.S):
+                try:
+                    document = parse_project_xml(packet[0])
+                except ValueError:
+                    continue
+                thumbnails = document.findall(".//xmp:Thumbnails/rdf:Alt/rdf:li/image:image", namespaces)
+                for thumbnail in thumbnails:
+                    if image := _open_illustrator_thumbnail(thumbnail.text):
+                        return image
+            if len(data) < limit:
+                break
+    return None
+
+
+def _open_illustrator_thumbnail(payload):
+    import base64
+    from PIL import Image
+
+    if payload:
+        try:
+            encoded = b"".join(payload.encode("ascii").split())
+            with Image.open(io.BytesIO(base64.b64decode(encoded, validate=True)), formats=["JPEG", "PNG"]) as image:
+                if 0 < image.width * image.height <= 4096**2:
+                    return image.copy()
+        except (ValueError, OSError, Image.DecompressionBombError):
+            pass
+    return None
+
+
+def illustrator_thumbnail_details(image):
+    if image is None:
+        return {"illustrator_preview_kind": "missing"}
+    return {"illustrator_preview_kind": "embedded", "preview_width": image.width, "preview_height": image.height}
 
 
 def embedded_image(file):
@@ -246,7 +331,7 @@ def graphic_details(file, folder):
             "page_width": round(width, 2),
             "page_height": round(height, 2),
         }
-    if file["ext"] in {"ai", "eps", "ps"} and not is_pdf(file):
+    if file["ext"] in ILLUSTRATOR | POSTSCRIPT and not is_pdf(file):
         import re
 
         with open(file["path"], "rb") as source:
@@ -257,13 +342,17 @@ def graphic_details(file, folder):
         )
         if match:
             x1, y1, x2, y2 = map(float, match.groups())
-            return {
+            result = {
                 "page_count": 1,
                 "page_width": round(x2 - x1, 2),
                 "page_height": round(y2 - y1, 2),
             }
-        image = embedded_image(file)
-        return {"page_count": 1, "page_width": image.width, "page_height": image.height}
+        else:
+            with embedded_image(file) as image:
+                result = {"page_count": 1, "page_width": image.width, "page_height": image.height}
+        if file["ext"] in ILLUSTRATOR:
+            result["illustrator_preview_kind"] = "legacy"
+        return result
     if file["ext"] in {"xps", "oxps"}:
         raise ValueError("当前非商业分发版不再包含 XPS 解码器，请转换为 PDF 后预览。")
     import pypdfium2 as pdfium
@@ -271,26 +360,32 @@ def graphic_details(file, folder):
     with DOCUMENT_LOCK, pdfium.PdfDocument(file["path"]) as document:
         if not len(document):
             raise ValueError("文件没有可预览的页面")
-        page = document[0]
-        try:
+        if file["ext"] in ILLUSTRATOR and illustrator_placeholder(document):
+            image = illustrator_thumbnail(file)
+            if image is None:
+                return illustrator_thumbnail_details(None)
+            with image:
+                return illustrator_thumbnail_details(image)
+        with closing(document[0]) as page:
             width, height = page.get_size()
-        finally:
-            page.close()
-        return {
+        result = {
             "page_count": len(document),
             "page_width": round(width, 2),
             "page_height": round(height, 2),
         }
+        if file["ext"] in ILLUSTRATOR:
+            result["illustrator_preview_kind"] = "pdf"
+        return result
 
 
-def render_graphic(file, folder, output):
+def render_graphic(file, output, *, page_index=0, extent=1600, quality=90, cancelled=None):
     from PIL import Image
 
     if file["ext"] in {"svg", "svgz"}:
         import resvg_py
 
         text, width, height = svg_source(file)
-        scale = min(1600 / max(width, height, 1), 3)
+        scale = min(extent / max(width, height, 1), 3)
         data = resvg_py.svg_to_bytes(
             svg_string=text,
             width=max(1, round(width * scale)),
@@ -299,28 +394,45 @@ def render_graphic(file, folder, output):
             resources_dir=None,
         )
         with Image.open(io.BytesIO(data)) as image:
-            image.convert("RGB").save(output, "JPEG", quality=90)
+            image.convert("RGB").save(output, "JPEG", quality=quality)
         return
-    if file["ext"] in {"ai", "eps", "ps"} and not is_pdf(file):
-        image = embedded_image(file).convert("RGB")
-        image.thumbnail((1600, 1600))
-        image.save(output, "JPEG", quality=90)
+    if file["ext"] in ILLUSTRATOR | POSTSCRIPT and not is_pdf(file):
+        if page_index:
+            raise ValueError("此文件没有可查看的画板页码")
+        with embedded_image(file) as preview, preview.convert("RGB") as image:
+            image.thumbnail((extent, extent))
+            image.save(output, "JPEG", quality=quality)
         return
     if file["ext"] in {"xps", "oxps"}:
         raise ValueError("当前非商业分发版不再包含 XPS 解码器，请转换为 PDF 后预览。")
     import pypdfium2 as pdfium
 
-    with DOCUMENT_LOCK, pdfium.PdfDocument(file["path"]) as document:
-        if not len(document):
-            raise ValueError("文件没有可预览的页面")
-        page = document[0]
-        try:
-            width, height = page.get_size()
-            scale = min(1600 / max(width, height, 1), 3)
-            bitmap = page.render(scale=scale, fill_color=(255, 255, 255, 255))
-            try:
-                bitmap.to_pil().convert("RGB").save(output, "JPEG", quality=90)
-            finally:
-                bitmap.close()
-        finally:
-            page.close()
+    with DOCUMENT_LOCK:
+        if cancelled:
+            cancelled()
+        with pdfium.PdfDocument(file["path"]) as document:
+            if file["ext"] in ILLUSTRATOR and illustrator_placeholder(document):
+                if page_index:
+                    raise ValueError("此 Illustrator 文件只保存了作品缩略图")
+                image = illustrator_thumbnail(file)
+                if image is None:
+                    raise DesignPreviewUnavailable("此 Illustrator 文件没有可读取的作品缩略图或 PDF 兼容数据")
+                with image, image.convert("RGB") as pixels:
+                    pixels.thumbnail((extent, extent))
+                    pixels.save(output, "JPEG", quality=quality)
+                    return illustrator_thumbnail_details(image)
+            count = len(document)
+            if not 0 <= page_index < count:
+                raise ValueError("预览页码超出文件范围")
+            with closing(document[page_index]) as page:
+                width, height = page.get_size()
+                scale = min(extent / max(width, height, 1), 3)
+                with closing(page.render(scale=scale, fill_color=(255, 255, 255, 255))) as bitmap:
+                    with bitmap.to_pil().convert("RGB") as image:
+                        image.save(output, "JPEG", quality=quality)
+    # 只有首页尺寸可以写入素材级详情，其他页保持独立的图片缓存。
+    if page_index == 0:
+        result = {"page_count": count, "page_width": round(width, 2), "page_height": round(height, 2)}
+        if file["ext"] in ILLUSTRATOR:
+            result["illustrator_preview_kind"] = "pdf"
+        return result

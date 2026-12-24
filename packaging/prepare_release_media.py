@@ -13,12 +13,19 @@ BUILD = ROOT / ".build"
 PACKAGES = {
     "numpy": "2.3.5",
     "Pillow": "13.0.0",
+    "imagecodecs": "2026.11.11",
     "rawpy": "0.28.0",
     "pypdfium2": "5.14.0",
     "resvg_py": "0.5.0",
     "fonttools": "4.61.1",
     "brotli": "1.2.1",
     "pypinyin": "0.55.0",
+    "psd-tools": "1.27.0",
+    "py-aep": "0.21.0",
+    "attrs": "26.1.0",
+    "PyYAML": "6.0.3",
+    "uharfbuzz": "0.57.0",
+    "trimesh": "5.2.2",
 }
 METADATA_LOCK = threading.Lock()
 ARCHIVE_LOCKS = {}
@@ -178,7 +185,9 @@ def install(job):
 
 if __name__ == "__main__":
     BUILD.mkdir(exist_ok=True)
-    jobs = [(target, name) for target in TARGETS for name in PACKAGES]
+    # 旧 Web 包的 macOS 内嵌 Python 3.11 没有当前 imagecodecs 轮包。
+    jobs = [(target, name) for target in TARGETS for name in PACKAGES
+            if name != "imagecodecs" or TARGETS[target][0] != "cp311"]
     with ThreadPoolExecutor(max_workers=4) as pool:
         records = list(pool.map(install, jobs))
     (BUILD / "release-media-manifest.json").write_text(

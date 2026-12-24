@@ -1,0 +1,11 @@
+[package]
+name = "materialcenter-affinity-preview"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.95"
+publish = false
+
+[dependencies]
+craft-affinity = { git = "https://github.com/storytold/craft-libs.git", rev = "5b39b00f79001bff9533bb339a36f7c79b03655a" }
+image = { version = "0.25", default-features = false, features = ["png"] }
+serde_json = "1"

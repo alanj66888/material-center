@@ -10,9 +10,11 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import server
 
 BASE = Path(__file__).resolve().parents[1] / ".build/performance-120k"
-BASE.mkdir(exist_ok=True)
+BASE.mkdir(parents=True, exist_ok=True)
 server.DATA = BASE / "data"
+started = time.perf_counter()
 server.initialize()
+initialize_ms = round((time.perf_counter() - started) * 1000, 2)
 root = BASE / "模拟NAS素材"
 root.mkdir(exist_ok=True)
 with server.db() as c:
@@ -47,7 +49,7 @@ with server.db() as c:
                 rows,
             )
             c.executemany(
-                "INSERT OR IGNORE INTO directories VALUES(?,?)",
+                "INSERT OR IGNORE INTO directories(root,folder) VALUES(?,?)",
                 [(rid, folder) for folder in directories],
             )
         print(
@@ -72,7 +74,11 @@ def timed(task, count=12):
 report = {
     "records": 120000,
     "scope": "Generated local SQLite index; not real NAS throughput",
+    "initialize_ms": initialize_ms,
 }
+started = time.perf_counter()
+summary = server.READER.catalog(server.DATA)
+report["first_summary_ms"] = round((time.perf_counter() - started) * 1000, 2)
 report["catalog"], summary = timed(lambda: server.READER.catalog(server.DATA))
 report["catalog_payload_bytes"] = len(json.dumps(summary, ensure_ascii=False).encode())
 queries = {
@@ -85,6 +91,13 @@ queries = {
     },
     "large_folder": {"root": [str(rid)], "folder": ["A_大文件夹"], "sort": ["modified"]},
     "name_sort": {"root": [str(rid)], "recursive": ["1"], "sort": ["name"]},
+    "size_sort": {"root": [str(rid)], "recursive": ["1"], "sort": ["size"]},
+    "size_sort_deep": {
+        "root": [str(rid)],
+        "recursive": ["1"],
+        "sort": ["size"],
+        "offset": ["110000"],
+    },
     "search": {"recursive": ["1"], "search": ["DJI_00099"]},
     "two_char_search": {"recursive": ["1"], "search": ["风光"]},
     "tag_filter": {"tag": ["主题123"], "sort": ["modified"]},
@@ -105,5 +118,8 @@ with server.db() as c:
         "ms": round((time.perf_counter() - start) * 1000, 2),
         "payload_bytes": len(serialized),
     }
-(BASE / "benchmark.json").write_text(json.dumps(report, ensure_ascii=False, indent=2))
+(BASE / "benchmark.json").write_text(
+    json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8"
+)
+server.READER.connection.close()
 print(json.dumps(report, ensure_ascii=False, indent=2), flush=True)

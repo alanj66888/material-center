@@ -1,0 +1,65 @@
+<UserControl
+    x:Class="MaterialCenter.WinUI.AfterEffectsTimeline"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <Expander x:Name="TimelineExpander" Header="合成与图层" HorizontalAlignment="Stretch"
+              HorizontalContentAlignment="Stretch" Expanding="OnExpanding">
+        <StackPanel Spacing="8">
+            <Grid ColumnDefinitions="Auto,*" ColumnSpacing="6">
+                <Button x:Name="BackButton" IsEnabled="False" Click="OnBack"
+                        AutomationProperties.Name="返回上一个合成" ToolTipService.ToolTip="返回上一个合成">
+                    <FontIcon Glyph="&#xE72B;" FontSize="13"/>
+                </Button>
+                <ComboBox Grid.Column="1" x:Name="CompositionPicker" PlaceholderText="选择合成"
+                          AutomationProperties.Name="选择 After Effects 合成" HorizontalAlignment="Stretch"
+                          DisplayMemberPath="Label" SelectionChanged="OnCompositionChanged"/>
+            </Grid>
+            <TextBlock x:Name="Summary" TextWrapping="Wrap" FontSize="12"
+                       Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+            <StackPanel x:Name="FramePanel" Spacing="4" Visibility="Collapsed">
+                <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="6">
+                    <TextBlock Text="帧" VerticalAlignment="Center"/>
+                    <NumberBox x:Name="FrameNumber" Grid.Column="1" SmallChange="1" LargeChange="10" SpinButtonPlacementMode="Compact"
+                               Minimum="1" Value="1" AutomationProperties.Name="合成内帧号（从 1 开始）"/>
+                    <Button x:Name="RenderButton" Grid.Column="2" Content="预览画面" Click="OnRenderFrame"/>
+                </Grid>
+                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6">
+                    <Button x:Name="PlayCompositionButton" HorizontalAlignment="Stretch" Content="播放合成" Click="OnPlayComposition"/>
+                    <Button x:Name="RegenerateComposition" Grid.Column="1" Click="OnRegenerateComposition"
+                            AutomationProperties.Name="重新生成合成预览" ToolTipService.ToolTip="重新生成合成预览">
+                        <FontIcon FontSize="13" Glyph="&#xE72C;"/>
+                    </Button>
+                </Grid>
+                <TextBlock x:Name="FrameStatus" TextWrapping="Wrap" FontSize="12"
+                           Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+            </StackPanel>
+            <TextBlock x:Name="MarkerSummary" TextWrapping="Wrap" FontSize="12" Visibility="Collapsed"
+                       Foreground="{ThemeResource TextFillColorSecondaryBrush}" IsTextSelectionEnabled="True"/>
+            <ListView x:Name="Layers" IsItemClickEnabled="True" SelectionMode="None" ItemClick="OnLayerClick"
+                      MaxHeight="224" ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                      AutomationProperties.Name="After Effects 图层时间线">
+                <ListView.ItemTemplate>
+                    <DataTemplate>
+                        <StackPanel Spacing="3" Padding="0,5">
+                            <TextBlock Text="{Binding Name}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+                            <TextBlock Text="{Binding Caption}" TextWrapping="Wrap" FontSize="12"
+                                       Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+                            <TextBlock Text="{Binding SourcePath}" TextTrimming="CharacterEllipsis" FontSize="12"
+                                       Visibility="{Binding SourceVisibility}" IsTextSelectionEnabled="True"/>
+                            <Grid Height="3" Visibility="{Binding RangeVisibility}">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="{Binding Before}"/>
+                                    <ColumnDefinition Width="{Binding Range}"/>
+                                    <ColumnDefinition Width="{Binding After}"/>
+                                </Grid.ColumnDefinitions>
+                                <Border Grid.ColumnSpan="3" CornerRadius="1" Background="{ThemeResource ControlStrokeColorDefaultBrush}"/>
+                                <Border Grid.Column="1" CornerRadius="1" Background="{ThemeResource AccentFillColorDefaultBrush}"
+                                        Opacity="{Binding ActivityOpacity}"/>
+                            </Grid>
+                        </StackPanel>
+                    </DataTemplate>
+                </ListView.ItemTemplate>
+            </ListView>
+        </StackPanel>
+    </Expander>
+</UserControl>

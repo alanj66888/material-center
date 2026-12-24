@@ -12,10 +12,10 @@
 ## 验证
 
 ```sh
-python3 -m venv .venv
+python3.14 -m venv .venv
 # 激活虚拟环境后：
-python -m pip install -r requirements.txt
-python -m unittest discover -s tests -p 'test_*.py'
+python -m pip install -r requirements.txt pytest==9.0.2
+python -m pytest -q tests
 npm install
 npm test
 ```
