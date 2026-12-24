@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -88,6 +89,7 @@ struct WorkspaceView: View {
     @State private var confirmation: Confirmation?
     @State private var quickPreview: QuickPreviewSelection?
     @State private var quickTarget: Int?
+    @State private var quickWarmup = QuickPreviewWarmup()
     @State private var receivingFolders = false
 
     private struct Input: Identifiable {
@@ -109,6 +111,7 @@ struct WorkspaceView: View {
         var view: UUID
         let route: Route
         var autoplayDelay: Duration = .zero
+        var direction = 1
     }
 
     var body: some View {
@@ -165,7 +168,7 @@ struct WorkspaceView: View {
             let refreshing = matchingScope && current.view != model.viewID
             VStack(alignment: .leading, spacing: 12) {
                 Text(current.asset.name).font(.title3)
-                PreviewContent(asset: current.asset, model: model, autoplayDelay: current.autoplayDelay)
+                PreviewContent(asset: current.asset, model: model, quickPlayback: playbackOptions(for: current))
                     .id(current.asset.id)
                 if matchingScope, let index = current.index, model.canPreview(at: index, in: current.view) {
                     QuickPreviewStrip(model: model, index: index, snapshot: current.view, select: chooseQuickPreview)
@@ -199,6 +202,7 @@ struct WorkspaceView: View {
                 let revision = model.viewID
                 guard var active = quickPreview, active.view != revision, active.route == model.route else { return }
                 quickTarget = nil
+                quickWarmup.clear()
                 let position = await model.previewPosition(of: active.asset, previous: active.index, in: revision, route: active.route)
                 guard !Task.isCancelled, model.viewID == revision, model.route == active.route,
                       quickPreview?.view == active.view, quickPreview?.asset.id == active.asset.id else { return }
@@ -206,7 +210,22 @@ struct WorkspaceView: View {
                 active.view = revision
                 quickPreview = active
             }
+            .onReceive(NotificationCenter.default.publisher(for: NSApplication.didResignActiveNotification)) { _ in
+                quickWarmup.clear()
+            }
+            .onDisappear { quickWarmup.clear() }
         }
+    }
+
+    private func playbackOptions(for current: QuickPreviewSelection) -> QuickPreviewPlayback {
+        QuickPreviewPlayback(delay: current.autoplayDelay, takePrepared: {
+            quickWarmup.take(for: current.asset, in: current.view,
+                             offline: model.catalog?.roots.first(where: { $0.id == current.asset.root })?.available == false)
+        }, onFirstFrame: { player in
+            guard NSApp.isActive, let index = current.index, model.viewID == current.view, quickTarget == nil,
+                  quickPreview?.asset.id == current.asset.id else { return }
+            quickWarmup.schedule(next: index + current.direction, in: current.view, model: model, whilePlaying: player)
+        })
     }
 
     private func moveQuickPreview(_ offset: Int) {
@@ -221,16 +240,20 @@ struct WorkspaceView: View {
             quickTarget = nil
             showQuickPreview(asset, at: target, from: current)
         } else {
+            quickWarmup.clear()
             quickTarget = target
         }
     }
 
     private func showQuickPreview(_ asset: Asset, at position: Int, from current: QuickPreviewSelection) {
+        quickWarmup.retain(for: asset, in: current.view)
+        let direction = current.index.map { position < $0 ? -1 : 1 } ?? current.direction
         quickPreview = QuickPreviewSelection(asset: asset, index: position, view: current.view, route: current.route,
-                                             autoplayDelay: .milliseconds(40))
+                                             autoplayDelay: .milliseconds(40), direction: direction)
     }
 
     private func closeQuickPreview() {
+        quickWarmup.clear()
         quickTarget = nil
         quickPreview = nil
     }

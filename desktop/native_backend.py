@@ -408,7 +408,7 @@ class LocalService:
             result["path"] = self.url + result["path"]
         return result
 
-    def playback_source(self, row, *, readable=True):
+    def playback_source(self, row, *, readable=True, warm_only=False):
         folder = self.media.cache_path(row)
         audio = row["kind"] == "audio"
         target = folder / ("compatible.wav" if audio else "compatible.mp4")
@@ -421,7 +421,7 @@ class LocalService:
                 result = self.playback_stream(row, mode, cached_only=True)
                 if result:
                     return result
-            if readable and (sys.platform == "win32" or not audio):
+            if readable and not warm_only and (sys.platform == "win32" or not audio):
                 # 根据已缓存的封装和编码信息选路，打开时不额外探测 NAS。
                 metadata = self.information(row, readable=False)
                 mode = preferred_stream_mode(metadata, audio=audio, windows=sys.platform == "win32", extension=row.get("ext"))

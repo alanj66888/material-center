@@ -545,7 +545,7 @@ class Bridge:
             if method == "source" and parameters.get("media_only") is True:
                 if row["kind"] not in {"audio", "video"}:
                     raise ValueError("仅音频和视频可直接选择播放源")
-                return service.playback_source(row, readable=readable)
+                return service.playback_source(row, readable=readable, warm_only=parameters.get("warm_only") is True)
             if row["kind"] == "project" and method in {"source", "playback"}:
                 if row["ext"] == "procreate" and readable and not row.get("project_preview_video"):
                     target = service.media.procreate_timelapse_path(row)
@@ -1027,8 +1027,10 @@ def main():
             elif message.get("method") == "stream-release":
                 # 清理旧视频分段不阻塞管道，也不占用新播放源的线程。
                 stream_releases.submit(run, message)
-            elif message.get("method") == "source" and message.get("params", {}).get("media_only") is True:
-                # 播放源只读取本机索引和缓存，工程视频的渲染仍由普通队列处理。
+            elif message.get("method") == "source" and message.get("params", {}).get("media_only") is True and (
+                message["params"].get("warm_only") is not True
+            ):
+                # 当前片源优先进入独立队列，后台预读和工程渲染仍由普通队列处理。
                 media_sources.submit(run, message)
             elif message.get("method") != "poster-cache":
                 executor.submit(run, message)

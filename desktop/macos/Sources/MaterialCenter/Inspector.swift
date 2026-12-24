@@ -45,12 +45,18 @@ final class PreviewPlayerView: AVPlayerView {
 @MainActor
 final class MediaPreview: ObservableObject {
     enum Readiness: String { case source, player }
+    struct Prepared {
+        let player: AVPlayer
+        let lease: String?
+        let service: LibraryService
+    }
 
     @Published private(set) var player: AVPlayer?
     @Published private(set) var preparing = false
     @Published private(set) var error: String?
     private var playback: Task<Void, Never>?
     private var observation: NSKeyValueObservation?
+    private var openingPlayer: AVPlayer?
     private var lease: String?
     private var service: LibraryService?
     private var generation = UUID()
@@ -58,6 +64,7 @@ final class MediaPreview: ObservableObject {
 
     func play(_ asset: Asset, using connection: LibraryService, offline: Bool, startAt: Int? = nil,
               localPreview: String? = nil, startDelay: Duration = .zero,
+              warmOnly: Bool = false,
               onReadiness: ((Readiness) -> Void)? = nil) {
         stop()
         service = connection
@@ -74,9 +81,9 @@ final class MediaPreview: ObservableObject {
                 if let localPreview {
                     source = MediaPath(path: localPreview, lease: nil, mode: "file", offsetMS: nil)
                 } else {
-                    // 音视频选源走独立线程，避免等待批量缩略图和工程预览。
+                    // 实际播放的音视频选源走独立线程，避免等待批量缩略图和工程预览。
                     source = try await connection.call("source", asset.identity.merging([
-                        "readable": !offline, "media_only": asset.media,
+                        "readable": !offline, "media_only": asset.media, "warm_only": warmOnly,
                     ]) { _, value in value })
                 }
                 guard token == generation, !Task.isCancelled else {
@@ -84,7 +91,7 @@ final class MediaPreview: ObservableObject {
                     return
                 }
                 prepare(source, asset: asset, using: connection, token: token,
-                        canFallback: !offline && localPreview == nil, startAt: startAt)
+                        canFallback: !offline && localPreview == nil && !warmOnly, startAt: startAt, warmOnly: warmOnly)
             } catch {
                 guard token == generation, !Task.isCancelled else { return }
                 self.error = error.localizedDescription
@@ -94,8 +101,9 @@ final class MediaPreview: ObservableObject {
     }
 
     private func prepare(_ source: MediaPath, asset: Asset, using connection: LibraryService, token: UUID,
-                         canFallback: Bool, startAt: Int?) {
+                         canFallback: Bool, startAt: Int?, warmOnly: Bool = false) {
         guard let url = source.url else {
+            release(source.lease, using: connection)
             preparing = false
             error = "暂无可用的预览。"
             return
@@ -104,9 +112,10 @@ final class MediaPreview: ObservableObject {
         onReadiness?(.source)
         let item = AVPlayerItem(url: url)
         let player = AVPlayer(playerItem: item)
+        openingPlayer = player
         observation = item.observe(\.status, options: [.initial, .new]) { [weak self] item, _ in
             Task { @MainActor [weak self] in
-                guard let self, token == generation else { return }
+                guard let self, token == generation, openingPlayer === player, observation != nil else { return }
                 if item.status == .readyToPlay {
                     observation = nil
                     if let startAt {
@@ -132,13 +141,22 @@ final class MediaPreview: ObservableObject {
                             }
                         }
                     }
+                    if warmOnly, player.status == .readyToPlay {
+                        // 用暂停的播放器准备解码管线，真正切到该素材时才开始播放。
+                        let _: Bool = await withCheckedContinuation { continuation in
+                            player.preroll(atRate: 1) { continuation.resume(returning: $0) }
+                        }
+                        guard token == generation else { return }
+                    }
+                    openingPlayer = nil
                     preparing = false
                     onReadiness?(.player)
                     self.player = player
-                    player.play()
+                    if !warmOnly { player.play() }
                 } else if item.status == .failed {
                     observation = nil
-                    release(lease, using: connection, invalid: true)
+                    openingPlayer = nil
+                    release(lease, using: connection, invalid: !warmOnly)
                     lease = nil
                     if canFallback {
                         fallback(asset, using: connection, token: token, previous: source.mode ?? "original", startAt: startAt)
@@ -172,11 +190,33 @@ final class MediaPreview: ObservableObject {
         }
     }
 
+    func takePrepared() -> Prepared? {
+        guard let player, let service, player.rate == 0, player.currentItem?.status == .readyToPlay else { return nil }
+        let result = Prepared(player: player, lease: lease, service: service)
+        self.player = nil
+        lease = nil
+        stop()
+        return result
+    }
+
+    func playPrepared(_ prepared: Prepared, onReadiness: ((Readiness) -> Void)? = nil) {
+        stop()
+        service = prepared.service
+        lease = prepared.lease
+        onReadiness?(.source)
+        onReadiness?(.player)
+        player = prepared.player
+        prepared.player.play()
+    }
+
     func stop() {
         generation = UUID()
         playback?.cancel()
         playback = nil
         observation = nil
+        openingPlayer?.cancelPendingPrerolls()
+        openingPlayer?.replaceCurrentItem(with: nil)
+        openingPlayer = nil
         player?.pause()
         player = nil
         if let service { release(lease, using: service) }
@@ -334,7 +374,7 @@ struct PreviewContent: View {
     @ObservedObject var model: LibraryModel
     var startAt: Int? = nil
     var surfaceHeight: CGFloat? = nil
-    var autoplayDelay: Duration? = nil
+    var quickPlayback: QuickPreviewPlayback? = nil
     var playbackSuspended = false
     @StateObject private var playback = MediaPreview()
     @State private var displayedVideo: ObjectIdentifier?
@@ -374,7 +414,10 @@ struct PreviewContent: View {
             ZStack {
                 RoundedRectangle(cornerRadius: 8).fill(asset.media ? Color.black : Color(nsColor: .controlBackgroundColor))
                 if let player = playback.player {
-                    PlayerSurface(player: player, onFirstFrame: asset.kind == "video" ? { displayedVideo = ObjectIdentifier($0) } : nil)
+                    PlayerSurface(player: player, onFirstFrame: asset.kind == "video" ? { ready in
+                        displayedVideo = ObjectIdentifier(ready)
+                        quickPlayback?.onFirstFrame(ready)
+                    } : nil)
                     // 播放器就绪时可能还没有视频帧，先留住封面，避免切换时闪黑。
                     if asset.kind == "video", displayedVideo != ObjectIdentifier(player), let displayed = layerPoster ?? poster {
                         Image(nsImage: displayed).resizable().scaledToFit().allowsHitTesting(false)
@@ -585,9 +628,13 @@ struct PreviewContent: View {
             layerPoster = nil
             info = nil
             guard let service = model.service else { return }
-            let quickMedia = autoplayDelay != nil && asset.media && !offline
+            let quickMedia = quickPlayback != nil && asset.media && !offline
             if asset.media && !playbackSuspended && (startAt != nil || quickMedia) {
-                playback.play(asset, using: service, offline: offline, startAt: startAt, startDelay: autoplayDelay ?? .zero)
+                if let prepared = quickPlayback?.takePrepared() { playback.playPrepared(prepared) }
+                else {
+                    playback.play(asset, using: service, offline: offline, startAt: startAt,
+                                  startDelay: quickPlayback?.delay ?? .zero)
+                }
             }
             if keepPage > 0 {
                 let details: MediaInfo? = try? await service.call("metadata", asset.identity.merging(["readable": !offline]) { _, value in value })
@@ -600,7 +647,7 @@ struct PreviewContent: View {
             }
             // 快速切换时先显示本机封面，给播放器留出读取原素材的带宽。
             async let image = posters.asset(asset, service: service, offline: offline || quickMedia)
-            async let detail = previewMetadata(using: service, delay: quickMedia ? autoplayDelay : nil)
+            async let detail = previewMetadata(using: service, delay: quickMedia ? quickPlayback?.delay : nil)
             let resolved = await image
             guard !Task.isCancelled else { return }
             poster = resolved

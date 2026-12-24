@@ -532,6 +532,26 @@ class PlaybackStreamTests(unittest.TestCase):
         bridge.dispatch("playback", {"previous": "stream-audio", "quick": True})
         service.playback_copy.assert_called_once_with(audio, service.quick_client)
 
+    def test_neighbor_warmup_uses_original_or_cached_stream_without_starting_transcode(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            service = LocalService.__new__(LocalService)
+            service.streams = object()
+            service.media = MediaSupport(Path(temporary))
+            service.information = Mock(side_effect=AssertionError("预读不探测格式或创建兼容转码"))
+            service.playback_stream = Mock(return_value=None)
+            row = {"path": str(Path(temporary) / "待预读.mp4"), "kind": "video", "size": 12, "modified": 1}
+            bridge = Bridge.__new__(Bridge)
+            bridge.service = service
+            bridge.asset = Mock(return_value=row)
+            self.assertEqual(bridge.dispatch("source", {"media_only": True, "warm_only": True}), {"path": row["path"]})
+            self.assertEqual(len(service.playback_stream.call_args_list), 2)
+            self.assertTrue(all(call.kwargs == {"cached_only": True} for call in service.playback_stream.call_args_list))
+
+            service.playback_stream.reset_mock()
+            service.playback_stream.return_value = {"lease": "已有转码"}
+            self.assertEqual(bridge.dispatch("source", {"media_only": True, "warm_only": True}), {"lease": "已有转码"})
+            service.playback_stream.assert_called_once_with(row, "stream-encode", cached_only=True)
+
     def test_windows_routes_high_resolution_mpeg4_part2_using_existing_metadata(self):
         with tempfile.TemporaryDirectory() as temporary:
             service = LocalService.__new__(LocalService)
