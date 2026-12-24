@@ -3,6 +3,7 @@ using System.Runtime.InteropServices;
 using System.Text.Json.Nodes;
 using Microsoft.UI.Dispatching;
 using Windows.Media.Core;
+using Windows.Media.Devices;
 using Windows.Media.Playback;
 
 namespace MaterialCenter.WinUI;
@@ -336,12 +337,21 @@ internal sealed class PreviewPlayback(LibraryService service, MediaAsset asset, 
         if (!Current(attempt)) return;
         MeasureStartup($"{source.Mode} · 解码报错前等待", loadStarted);
         // Media Foundation 与 WASAPI 的音频设备或音频服务错误无法通过换编码修复。
-        var audioOutputUnavailable = unchecked((uint)(errorCode ?? 0)) is
+        var code = unchecked((uint)(errorCode ?? 0));
+        var audioOutputUnavailable = code is
             >= 0xC00D4E84 and <= 0xC00D4E87 or 0x88890004 or 0x88890010;
+        bool? hasDefaultAudioOutput = null;
+        if (code == 0xC00D36FA && asset.Kind == "audio")
+        {
+            hasDefaultAudioOutput = DefaultAudioOutputAvailable();
+            audioOutputUnavailable = hasDefaultAudioOutput == false;
+        }
         if (audioOutputUnavailable) detail = "Windows 音频输出不可用，请检查当前输出设备和音频服务。";
         else if (string.IsNullOrWhiteSpace(detail)) detail = "Windows 播放器无法打开这项素材。";
 
-        var diagnostic = errorCode is { } code ? $"0x{code:X8} · {detail}" : detail;
+        var diagnostic = errorCode.HasValue ? $"0x{code:X8} · {detail}" : detail;
+        if (hasDefaultAudioOutput is { } available)
+            diagnostic = $"{diagnostic} · 默认音频输出{(available ? "已连接" : "不可用")}";
         if (!string.IsNullOrWhiteSpace(category)) diagnostic = $"{category} · {diagnostic}";
         DecoderFailed?.Invoke(source.Mode, diagnostic);
         // 预读失败时等真正打开才决定是否降级，避免为经过的素材生成整片副本。
@@ -359,6 +369,18 @@ internal sealed class PreviewPlayback(LibraryService service, MediaAsset asset, 
         var seek = (source.Mode is "original" or "stream-copy") && bookmark is { Position.TotalMilliseconds: > 100 }
             ? SeekOrigin(bookmark.Value.Position) : (TimeSpan?)null;
         await ChangeSourceAsync(source, bookmark, seek, invalid: true);
+    }
+
+    private static bool? DefaultAudioOutputAvailable()
+    {
+        try
+        {
+            return !string.IsNullOrWhiteSpace(MediaDevice.GetDefaultAudioRenderId(AudioDeviceRole.Default));
+        }
+        catch (Exception error) when (error is COMException or InvalidOperationException or NotSupportedException)
+        {
+            return null;
+        }
     }
 
     private async Task ChangeSourceAsync(PlaybackSource previous, PlaybackBookmark? bookmark, TimeSpan? seek, bool invalid,

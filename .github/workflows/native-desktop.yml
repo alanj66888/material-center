@@ -68,6 +68,21 @@ jobs:
           path: releases/native/winui-x64/MaterialCenter-Windows-x64-Portable.zip
           compression-level: 0
           if-no-files-found: error
+      - name: Start Windows audio and check the default output
+        shell: powershell
+        run: |
+          foreach ($serviceName in @('AudioEndpointBuilder', 'Audiosrv')) {
+            $service = Get-Service -Name $serviceName -ErrorAction Stop
+            if ($service.StartType -eq 'Disabled') {
+              Set-Service -Name $serviceName -StartupType Manual
+            }
+            Start-Service -Name $serviceName -ErrorAction Stop
+            $service.WaitForStatus('Running', [TimeSpan]::FromSeconds(15))
+          }
+          $mediaDevice = [Windows.Media.Devices.MediaDevice,Windows.Media.Devices,ContentType=WindowsRuntime]
+          $defaultRole = [Windows.Media.Devices.AudioDeviceRole,Windows.Media.Devices,ContentType=WindowsRuntime]::Default
+          $outputDevice = $mediaDevice::GetDefaultAudioRenderId($defaultRole)
+          Write-Output ("default_audio_render=" + (-not [string]::IsNullOrWhiteSpace($outputDevice)))
       - run: python packaging/smoke_winui.py --executable releases/native/winui-x64/MaterialCenter/MaterialCenter.WinUI.exe --stream --bundled-media
       - run: python packaging/smoke_winui.py --executable releases/native/winui-x64/MaterialCenter/MaterialCenter.WinUI.exe
       - run: python packaging/smoke_winui.py --executable releases/native/winui-x64/MaterialCenter/MaterialCenter.WinUI.exe --large
