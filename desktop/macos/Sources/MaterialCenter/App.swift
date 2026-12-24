@@ -362,8 +362,9 @@ struct WorkspaceView: View {
         let tags = model.catalog?.tags ?? []
         let query = tagSearch.trimmingCharacters(in: .whitespacesAndNewlines)
         let shownTags = query.isEmpty ? tags : tags.filter { $0.tag.localizedStandardContains(query) }
-        return VSplitView {
-            directorySidebar.frame(minHeight: 100)
+        return WorkspaceVerticalSplit(pane: .tags, preferredHeight: model.paneHeightBinding(.tags)) { _ in
+            directorySidebar
+        } lower: {
             VStack(spacing: 0) {
                 sidebarSearch("筛选标签", text: $tagSearch)
                 List {
@@ -381,7 +382,6 @@ struct WorkspaceView: View {
                 }
                 .listStyle(.sidebar)
             }
-            .frame(minHeight: 82, idealHeight: 160)
         }
         .navigationTitle("素材中心")
     }

@@ -241,17 +241,15 @@ struct Inspector: View {
 
     @ViewBuilder var body: some View {
         if let asset = model.selection, model.selected.count == 1 {
-            VSplitView {
-                GeometryReader { geometry in
-                    ScrollView {
-                        PreviewContent(asset: asset, model: model,
-                                       surfaceHeight: max(52, geometry.size.height - 24),
-                                       playbackSuspended: playbackSuspended)
-                            .padding(12)
-                    }
+            WorkspaceVerticalSplit(pane: .preview, preferredHeight: model.paneHeightBinding(.preview)) { height in
+                ScrollView {
+                    PreviewContent(asset: asset, model: model,
+                                   surfaceHeight: max(52, height - 24),
+                                   playbackSuspended: playbackSuspended)
+                        .padding(12)
                 }
-                .frame(minHeight: 76, idealHeight: 220)
-                details.frame(minHeight: 76)
+            } lower: {
+                details
             }
         } else {
             details

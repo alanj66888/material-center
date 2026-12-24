@@ -96,7 +96,7 @@ extension LibraryModel {
             checks.append("后台准备时保持暂停，切换后直接复用已准备的原生播放器")
             let restored = try await checkWorkspaceRestart(options.directory, using: connection)
             timings.merge(restored) { _, later in later }
-            checks.append("重启恢复已选素材和目录树展开状态，补齐目录树时不重读素材页")
+            checks.append("重启恢复已选素材、目录树展开状态和手动分栏高度")
         } catch {
             failure = error.localizedDescription
         }
@@ -358,6 +358,8 @@ extension LibraryModel {
         let expectedRoute = route
         select(assets: [asset], folder: nil)
         setFolderExpanded(true, root: anotherLibrary.id, folder: "")
+        setPreferredHeight(240, for: .tags)
+        setPreferredHeight(330, for: .preview)
         await save()
         connection.stop()
 
@@ -377,6 +379,11 @@ extension LibraryModel {
         }
         guard reopened.isFolderExpanded(root: anotherLibrary.id, folder: "") else {
             throw LibraryError(message: "重启后未恢复其他素材库的目录展开状态。")
+        }
+        guard reopened.preferredHeight(for: .tags) == 240, reopened.preferredHeight(for: .preview) == 330,
+              WorkspaceSplitLayout(pane: .preview, size: CGSize(width: 250, height: 240)).height(for: 330) < 330,
+              WorkspaceSplitLayout(pane: .preview, size: CGSize(width: 300, height: 650)).height(for: 330) == 330 else {
+            throw LibraryError(message: "手动分栏高度未保存，或窗口缩小后无法恢复。")
         }
         return ["重启恢复素材页": firstPage, "重启恢复目录树": elapsed()]
     }

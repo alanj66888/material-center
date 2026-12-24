@@ -401,6 +401,10 @@ struct Preferences: Codable {
     var team = true
 }
 
+enum WorkspacePane: String {
+    case tags, preview
+}
+
 struct WorkspaceState: Codable {
     struct LegacyScope: Codable {
         let mode: String?
@@ -415,6 +419,7 @@ struct WorkspaceState: Codable {
     var preferences: Preferences?
     var tagDrafts: [String: TagDraft]?
     var expandedFolders: [Int: Set<String>]?
+    var paneHeights: [String: Double]?
     var scope: LegacyScope?
     var lastLibrary: String?
     var organizerEndpoint: String?
@@ -424,7 +429,7 @@ struct WorkspaceState: Codable {
     var legacyThumbnails: Bool?
     var legacyRestore: Bool?
     enum CodingKeys: String, CodingKey {
-        case tabs, active, lastRoot, pinned, smart, preferences, tagDrafts, expandedFolders, scope
+        case tabs, active, lastRoot, pinned, smart, preferences, tagDrafts, expandedFolders, paneHeights, scope
         case lastLibrary = "last_library", organizerEndpoint = "organizer_endpoint", organizerModel = "organizer_model"
         case organizerLimit = "organizer_limit", organizerShare = "organizer_share"
         case legacyThumbnails = "background_thumbnails", legacyRestore = "restore_workspace"

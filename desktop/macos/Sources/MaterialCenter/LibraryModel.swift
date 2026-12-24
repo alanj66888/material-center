@@ -7,6 +7,7 @@ final class LibraryModel: ObservableObject {
     @Published private(set) var catalog: Catalog?
     @Published private(set) var branches: [Int: [FolderBranch]] = [:]
     @Published private(set) var expandedFolders: [Int: Set<String>] = [:]
+    @Published private var paneHeights: [String: Double] = [:]
     @Published private(set) var tabs: [LibraryTab] = []
     @Published private(set) var active: UUID?
     @Published var pinned: [SavedView] = []
@@ -99,6 +100,7 @@ final class LibraryModel: ObservableObject {
             pinned = workspace.pinned ?? []
             smart = workspace.smart ?? []
             tagDrafts = workspace.tagDrafts ?? [:]
+            paneHeights = (workspace.paneHeights ?? [:]).filter { $0.value.isFinite && $0.value > 0 }
             let legacyLibrary = snapshot.roots.first { $0.path == (workspace.lastLibrary ?? workspace.scope?.source) }
             let known = Set(snapshot.roots.map(\.id))
             expandedFolders = (workspace.expandedFolders ?? [:]).filter { known.contains($0.key) }
@@ -241,6 +243,16 @@ final class LibraryModel: ObservableObject {
 
     func isFolderExpanded(root: Int, folder: String) -> Bool {
         expandedFolders[root]?.contains(folder) == true
+    }
+
+    func preferredHeight(for pane: WorkspacePane) -> Double? {
+        paneHeights[pane.rawValue]
+    }
+
+    func setPreferredHeight(_ height: Double?, for pane: WorkspacePane) {
+        guard height != preferredHeight(for: pane), height.map({ $0.isFinite && $0 > 0 }) ?? true else { return }
+        paneHeights[pane.rawValue] = height
+        scheduleSave()
     }
 
     func setFolderExpanded(_ expanded: Bool, root: Int, folder: String) {
@@ -866,7 +878,8 @@ final class LibraryModel: ObservableObject {
         guard let service else { return }
         saveTabRoute()
         let workspace = WorkspaceState(tabs: tabs, active: active, lastRoot: lastRoot, pinned: pinned, smart: smart,
-                                       preferences: preferences, tagDrafts: tagDrafts, expandedFolders: expandedFolders)
+                                       preferences: preferences, tagDrafts: tagDrafts, expandedFolders: expandedFolders,
+                                       paneHeights: paneHeights)
         do {
             let object = try JSONSerialization.jsonObject(with: JSONEncoder().encode(workspace))
             let _: Acknowledgement = try await service.call("workspace", ["state": object])
