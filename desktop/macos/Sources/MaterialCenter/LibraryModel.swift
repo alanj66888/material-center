@@ -35,6 +35,7 @@ final class LibraryModel: ObservableObject {
     private var structureRevision: String?
     private var loadedRoute: Route?
     private var refreshTask: Task<Void, Never>?
+    private var refreshSequence = 0
     private var saveTask: Task<Void, Never>?
     private var history: [Route] = []
     private var historyIndex = -1
@@ -122,21 +123,18 @@ final class LibraryModel: ObservableObject {
     }
 
     func watch() async {
-        let clock = ContinuousClock()
-        var nextSourceCheck = clock.now
+        // NAS 文件探测可能等待系统超时，标签通知仍需独立接收。
+        async let tags: Void = watchSharedTags()
+        async let sources: Void = watchSources()
+        _ = await (tags, sources)
+    }
+
+    private func watchSharedTags() async {
         while !Task.isCancelled, let connection = service {
             do {
                 let sync: SharedTagSync = try await connection.call("action", ["action": "sync-tags", "tags_only": true])
                 try Task.checkCancellation()
                 await refresh()
-                if clock.now >= nextSourceCheck {
-                    nextSourceCheck = clock.now.advanced(by: .seconds(2))
-                    if let library = currentLibrary, library.available == false, library.smbAddress != nil, !busy,
-                       attemptedReconnect.insert(library.id).inserted {
-                        await connectShare(root: library.id, interactive: false)
-                    }
-                    await watchSource()
-                }
                 try Task.checkCancellation()
                 // 共享目录有变更时立即同步。监听漏报时，服务端仍在两秒后唤醒。
                 if sync.watching, let cursor = sync.cursor {
@@ -155,6 +153,18 @@ final class LibraryModel: ObservableObject {
         }
     }
 
+    private func watchSources() async {
+        while !Task.isCancelled, service != nil {
+            if let library = currentLibrary, library.available == false, library.smbAddress != nil, !busy,
+               attemptedReconnect.insert(library.id).inserted {
+                await connectShare(root: library.id, interactive: false)
+            }
+            guard !Task.isCancelled else { return }
+            await watchSource()
+            try? await Task.sleep(for: .seconds(2))
+        }
+    }
+
     private struct SharedTagSync: Decodable {
         let watching: Bool
         let cursor: Int?
@@ -165,9 +175,12 @@ final class LibraryModel: ObservableObject {
     }
 
     func refresh(force: Bool = false) async {
-        guard let service, force || !busy else { return }
+        guard !Task.isCancelled, let service, force || !busy else { return }
+        refreshSequence += 1
+        let request = refreshSequence
         do {
             let latest: Catalog = try await service.call("catalog")
+            guard !Task.isCancelled, request == refreshSequence else { return }
             let trashChanged = catalog?.trashRevision != latest.trashRevision
             let changed = assetRevision != latest.browseRevisions[route.revisionKey] ||
                 catalog?.roots.map(\.available) != latest.roots.map(\.available)
@@ -180,7 +193,7 @@ final class LibraryModel: ObservableObject {
                 catalog = latest
             }
         } catch {
-            status = error.localizedDescription
+            if !Task.isCancelled, request == refreshSequence { status = error.localizedDescription }
         }
     }
 
@@ -424,6 +437,7 @@ final class LibraryModel: ObservableObject {
                 restored = try await service.call("selection", ["query": target.query(snapshot), "ids": Array(remaining.prefix(5000))])
                 guard !Task.isCancelled, route == target else { return }
             }
+            guard catalog?.browseRevisions[target.revisionKey] == snapshot.browseRevisions[target.revisionKey] else { return }
             folders = target.mode == "folder" && (!target.hasSearch || target.currentSearchScope == .view)
                 ? sortedFolders(snapshot.directories.filter {
                 $0.root == target.root && $0.folder != "." && $0.parent == target.folder &&
@@ -583,6 +597,7 @@ final class LibraryModel: ObservableObject {
             let change: SourceChange = try await service.call("watch-source", [
                 "root": root.id, "folder": savedRoute.folder, "recursive": savedRoute.recursive, "ids": watched,
             ])
+            guard !Task.isCancelled else { return }
             if let mappings = change.renamedFolders, !mappings.isEmpty {
                 let prefixes = mappings.keys.sorted { $0.count > $1.count }
                 func moved(_ old: Route) -> Route {
