@@ -60,7 +60,7 @@ jobs:
         with:
           name: MaterialCenter-windows-media
           path: .
-      - run: python packaging/build_winui.py --require-media
+      - run: python packaging/build_winui.py --require-media --portable-zip releases/native/winui-x64/MaterialCenter-Windows-x64-Portable.zip
       - run: python packaging/smoke_winui.py --executable releases/native/winui-x64/MaterialCenter/MaterialCenter.WinUI.exe --recovery
       - run: python packaging/smoke_winui.py --executable releases/native/winui-x64/MaterialCenter/MaterialCenter.WinUI.exe --stream --bundled-media
       - run: python packaging/smoke_winui.py --executable releases/native/winui-x64/MaterialCenter/MaterialCenter.WinUI.exe
@@ -71,7 +71,8 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: MaterialCenter-native-winui-x64
-          path: releases/native/winui-x64/MaterialCenter/
+          path: releases/native/winui-x64/MaterialCenter-Windows-x64-Portable.zip
+          compression-level: 0
           if-no-files-found: error
   macos:
     name: desktop (macos-26, mac-swiftui-arm64)
@@ -97,7 +98,13 @@ jobs:
           swift build "${swift_args[@]}"
           swift_bin="$(swift build "${swift_args[@]}" --show-bin-path)"
           MATERIALCENTER_PYTHON="$(command -v python)" MATERIALCENTER_SERVICE_SCRIPT="$PWD/desktop/winui_service.py" \
-            python packaging/smoke_macos.py --executable "$swift_bin/MaterialCenter"
+            python packaging/smoke_macos.py --executable "$swift_bin/MaterialCenter" --report .build/macos-swiftui/native-smoke.json
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: MaterialCenter-macos-native-smoke
+          path: .build/macos-swiftui/native-smoke.json
+          if-no-files-found: ignore
       - run: |
           python -m pip install --only-binary=:all: -r desktop/requirements-native.txt
       - uses: dtolnay/rust-toolchain@stable

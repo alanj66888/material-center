@@ -37,7 +37,7 @@ def playback_fixtures(sample):
         )
 
 
-def smoke(executable):
+def smoke(executable, report_file=None):
     executable = executable.resolve()
     if not executable.is_file():
         raise SystemExit(f"未找到 Mac 应用的可执行文件。{executable}")
@@ -52,11 +52,16 @@ def smoke(executable):
         preview_fixtures(folder / "预览翻页")
         playback_fixtures(folder / "预览播放")
         report = folder / "result.json"
-        subprocess.run(
-            [str(executable), "--data-dir", str(folder / "index"), "--smoke-samples", str(samples),
-             "--smoke-result", str(report)],
-            timeout=80, check=True,
-        )
+        try:
+            subprocess.run(
+                [str(executable), "--data-dir", str(folder / "index"), "--smoke-samples", str(samples),
+                 "--smoke-result", str(report)],
+                timeout=80, check=True,
+            )
+        finally:
+            if report_file is not None and report.is_file():
+                report_file.parent.mkdir(parents=True, exist_ok=True)
+                report_file.write_text(report.read_text(encoding="utf-8"), encoding="utf-8")
         if not report.is_file():
             raise SystemExit("Mac 应用退出时没有生成测试结果。")
         result = json.loads(report.read_text(encoding="utf-8"))
@@ -70,5 +75,6 @@ if __name__ == "__main__":
     targets = parser.add_mutually_exclusive_group()
     targets.add_argument("--app", type=Path, default=ROOT / "releases/native/mac-swiftui-arm64/MaterialCenter.app")
     targets.add_argument("--executable", type=Path, help="直接验证用 Swift Package Manager 构建的程序")
+    parser.add_argument("--report", type=Path, help="将原生冒烟报告保存到指定位置")
     options = parser.parse_args()
-    smoke(options.executable or options.app / "Contents/MacOS/MaterialCenter")
+    smoke(options.executable or options.app / "Contents/MacOS/MaterialCenter", options.report)

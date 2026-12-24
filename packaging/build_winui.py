@@ -5,6 +5,7 @@ import importlib.metadata as metadata
 import shutil
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 from build_native import PACKAGES, ROOT, bundled_ffmpeg_arguments
@@ -37,6 +38,20 @@ def build(output, *, require_media=False):
         shutil.copy2(ROOT / name, output / name)
     build_service(output / "service", "win-x64", require_media=require_media)
     print(output / "MaterialCenter.WinUI.exe")
+
+
+def build_portable_zip(output, destination):
+    output = output.resolve()
+    destination = destination.resolve()
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    # 完整压缩应用目录，先写临时包，成功后再更新交付文件。
+    with tempfile.TemporaryDirectory(dir=destination.parent) as temporary:
+        staged = Path(shutil.make_archive(
+            str(Path(temporary) / "MaterialCenter"), "zip",
+            root_dir=output.parent, base_dir=output.name,
+        ))
+        staged.replace(destination)
+    print(destination)
 
 
 def build_service(output, target, *, require_media=False):
@@ -137,5 +152,12 @@ if __name__ == "__main__":
         default=ROOT / "releases/native/winui-x64/MaterialCenter",
     )
     parser.add_argument("--require-media", action="store_true", help="缺少随包解码器时停止构建")
+    parser.add_argument("--portable-zip", type=Path, help="构建后将完整应用写入指定的便携 ZIP")
     arguments = parser.parse_args()
+    if arguments.portable_zip is not None:
+        if (arguments.portable_zip.suffix.lower() != ".zip" or
+                arguments.portable_zip.resolve().is_relative_to(arguments.output_dir.resolve())):
+            parser.error("--portable-zip 必须是应用目录外的 .zip 文件")
     build(arguments.output_dir, require_media=arguments.require_media)
+    if arguments.portable_zip is not None:
+        build_portable_zip(arguments.output_dir, arguments.portable_zip)
