@@ -173,7 +173,7 @@ extension LibraryModel {
         async let next = previewAsset(at: boundary, in: origin)
         async let following = previewAsset(at: boundary + 1, in: origin)
         let (firstMatch, secondMatch) = await (next, following)
-        guard firstMatch?.name == "排片-320.txt", secondMatch?.name == "排片-321.txt",
+        guard let firstMatch, firstMatch.name == "排片-320.txt", secondMatch?.name == "排片-321.txt",
               selection?.id == selected.id, viewID == origin else {
             throw LibraryError(message: "快速预览未载入目标页，或改变了网格选中项。")
         }
@@ -184,11 +184,37 @@ extension LibraryModel {
         guard previous?.name == "排片-319.txt", pastEnd == nil, beforeStart == nil else {
             throw LibraryError(message: "快速预览向前翻页或边界处理失败。")
         }
-        search("排片-000")
+
+        let scope = route
+        guard await edit("tags", assets: [selected], values: ["tags": ["正在预览"]]) else {
+            throw LibraryError(message: "无法写入预览回归用标签。")
+        }
+        let stable = await previewPosition(of: selected, previous: 0, in: viewID, route: scope)
+        guard viewID != origin, stable == 0 else {
+            throw LibraryError(message: "同步标签后无法继续预览当前素材。")
+        }
+        guard await edit("rename", assets: [selected], values: ["stem": "排片-999"]) else {
+            throw LibraryError(message: "无法改变预览测试的排序。")
+        }
+        let refreshed = viewID
+        let relocated = await previewPosition(of: firstMatch, previous: boundary, in: refreshed, route: scope)
+        guard relocated == boundary - 1 else {
+            throw LibraryError(message: "索引刷新后没有重新定位正在预览的素材。")
+        }
+        let neighbor = await previewAsset(at: boundary, in: refreshed)
+        guard neighbor?.id == secondMatch?.id else {
+            throw LibraryError(message: "索引刷新后快速预览切到了错误的素材。")
+        }
+
+        search("排片-001")
         let stale = await previewAsset(at: 0, in: origin)
-        guard stale == nil else { throw LibraryError(message: "旧视图的预览请求返回了素材。") }
+        let wrongScope = await previewPosition(of: firstMatch, previous: boundary, in: refreshed, route: scope)
+        guard stale == nil, wrongScope == nil else {
+            throw LibraryError(message: "旧视图的预览请求返回了素材。")
+        }
         try await until { !self.searchPending && self.total == 1 }
-        return ["快速预览双向跨页、并发读取同一页且保留网格选中项", "快速预览拒绝越界和已切换视图的请求"]
+        return ["快速预览双向跨页、并发读取同一页且保留网格选中项",
+                "标签和排序更新后重新定位预览素材", "快速预览拒绝越界和已切换视图的请求"]
     }
 
     func checkQuickPreviewPlayback(_ path: String, using connection: LibraryService) async throws -> [String] {

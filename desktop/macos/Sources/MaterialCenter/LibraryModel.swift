@@ -485,6 +485,25 @@ final class LibraryModel: ObservableObject {
         return page.files[index - offset]
     }
 
+    func previewPosition(of asset: Asset, previous: Int?, in snapshot: UUID, route expected: Route) async -> Int? {
+        guard expected == route, loadedRoute == expected, snapshot == viewID,
+              !Task.isCancelled, let service, let catalog, let assetRevision else { return nil }
+        if let previous, canPreview(at: previous, in: snapshot),
+           let cached = self.asset(at: previous), cached.id == asset.id, cached.path == asset.path {
+            return previous
+        }
+        struct Position: Decodable { let position: Int? }
+        // 用新的索引快照和原有筛选重新定位，避免直接复用同步前的素材顺序。
+        var query = expected.query(catalog)
+        query["revision"] = assetRevision
+        let result: Position? = try? await service.call("asset-location", [
+            "id": asset.id, "path": asset.path, "sort": expected.listingSort, "query": query,
+        ])
+        guard !Task.isCancelled, route == expected, let position = result?.position,
+              canPreview(at: position, in: snapshot) else { return nil }
+        return position
+    }
+
     func visible(first: Int, last: Int) {
         guard first >= 0 && first < total else { return }
         if self.first != first {

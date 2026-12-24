@@ -104,9 +104,10 @@ struct WorkspaceView: View {
     }
 
     private struct QuickPreviewSelection {
-        let asset: Asset
-        let index: Int
-        let view: UUID
+        var asset: Asset
+        var index: Int?
+        var view: UUID
+        let route: Route
         var autoplayDelay: Duration = .zero
     }
 
@@ -159,6 +160,9 @@ struct WorkspaceView: View {
 
     @ViewBuilder private var quickPreviewSheet: some View {
         if let current = quickPreview {
+            let position = quickTarget ?? current.index
+            let matchingScope = model.route == current.route
+            let refreshing = matchingScope && current.view != model.viewID
             VStack(alignment: .leading, spacing: 12) {
                 Text(current.asset.name).font(.title3)
                 PreviewContent(asset: current.asset, model: model, autoplayDelay: current.autoplayDelay)
@@ -166,11 +170,16 @@ struct WorkspaceView: View {
                 HStack {
                     Button("上一项", systemImage: "chevron.left") { moveQuickPreview(-1) }
                         .keyboardShortcut(.leftArrow, modifiers: [])
-                        .disabled(!model.canPreview(at: (quickTarget ?? current.index) - 1, in: current.view))
+                        .disabled(position.map { model.canPreview(at: $0 - 1, in: current.view) } != true)
                     Button("下一项", systemImage: "chevron.right") { moveQuickPreview(1) }
                         .keyboardShortcut(.rightArrow, modifiers: [])
-                        .disabled(!model.canPreview(at: (quickTarget ?? current.index) + 1, in: current.view))
-                    if quickTarget != nil { ProgressView().controlSize(.small).accessibilityLabel("正在读取素材") }
+                        .disabled(position.map { model.canPreview(at: $0 + 1, in: current.view) } != true)
+                    if quickTarget != nil || refreshing {
+                        ProgressView().controlSize(.small).accessibilityLabel("正在读取素材")
+                    } else if !matchingScope || position == nil {
+                        Text(matchingScope ? "当前筛选中无法定位这项素材" : "素材范围已改变")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
                     Spacer()
                     Button("关闭", action: closeQuickPreview).keyboardShortcut(.cancelAction)
                 }
@@ -180,26 +189,38 @@ struct WorkspaceView: View {
                 guard let target = quickTarget else { return }
                 let asset = await model.previewAsset(at: target, in: current.view)
                 guard !Task.isCancelled, quickPreview?.view == current.view, quickTarget == target else { return }
-                if let asset {
-                    quickPreview = QuickPreviewSelection(asset: asset, index: target, view: current.view,
-                                                         autoplayDelay: .milliseconds(40))
-                }
+                if let asset { showQuickPreview(asset, at: target, from: current) }
                 quickTarget = nil
+            }
+            .task(id: model.viewID) {
+                let revision = model.viewID
+                guard var active = quickPreview, active.view != revision, active.route == model.route else { return }
+                quickTarget = nil
+                let position = await model.previewPosition(of: active.asset, previous: active.index, in: revision, route: active.route)
+                guard !Task.isCancelled, model.viewID == revision, model.route == active.route,
+                      quickPreview?.view == active.view, quickPreview?.asset.id == active.asset.id else { return }
+                active.index = position
+                active.view = revision
+                quickPreview = active
             }
         }
     }
 
     private func moveQuickPreview(_ offset: Int) {
-        guard let current = quickPreview else { return }
-        let target = (quickTarget ?? current.index) + offset
+        guard let current = quickPreview, let position = quickTarget ?? current.index else { return }
+        let target = position + offset
         guard model.canPreview(at: target, in: current.view) else { return }
         if let asset = model.asset(at: target) {
             quickTarget = nil
-            quickPreview = QuickPreviewSelection(asset: asset, index: target, view: current.view,
-                                                 autoplayDelay: .milliseconds(40))
+            showQuickPreview(asset, at: target, from: current)
         } else {
             quickTarget = target
         }
+    }
+
+    private func showQuickPreview(_ asset: Asset, at position: Int, from current: QuickPreviewSelection) {
+        quickPreview = QuickPreviewSelection(asset: asset, index: position, view: current.view, route: current.route,
+                                             autoplayDelay: .milliseconds(40))
     }
 
     private func closeQuickPreview() {
@@ -262,9 +283,9 @@ struct WorkspaceView: View {
                     }
                 } else {
                     AssetGrid(model: model, confirmTrash: confirmTrash, rename: rename, quickLook: { asset, index in
-                        guard model.asset(at: index)?.id == asset.id else { return }
+                        guard model.canPreview(at: index, in: model.viewID), model.asset(at: index)?.id == asset.id else { return }
                         quickTarget = nil
-                        quickPreview = QuickPreviewSelection(asset: asset, index: index, view: model.viewID)
+                        quickPreview = QuickPreviewSelection(asset: asset, index: index, view: model.viewID, route: model.route)
                     })
                 }
             }
