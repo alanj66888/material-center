@@ -41,6 +41,13 @@ extension LibraryModel {
             guard let path = poster.path, FileManager.default.fileExists(atPath: path) else {
                 throw LibraryError(message: "未生成缩略图。")
             }
+            let posters = PosterStore()
+            let posterStart = DispatchTime.now().uptimeNanoseconds
+            guard let cover = await posters.cachedPoster(item, service: connection, prefetch: true),
+                  posters.memoryPoster(item) === cover else {
+                throw LibraryError(message: "本机封面未直接进入网格内存缓存。")
+            }
+            timings["本机封面读取"] = Double(DispatchTime.now().uptimeNanoseconds - posterStart) / 1_000_000
             let directoryRevision = catalog?.directoryRevision
             await edit("tags", assets: [item], values: ["tags": ["测试标签"]])
             await edit("rating", assets: [item], values: ["rating": 4])
@@ -66,7 +73,8 @@ extension LibraryModel {
             let previewSample = options.folder.deletingLastPathComponent().appendingPathComponent("预览翻页")
             checks += try await checkQuickPreviewPaging(previewSample.path)
             let playbackSample = options.folder.deletingLastPathComponent().appendingPathComponent("预览播放")
-            timings = try await checkQuickPreviewPlayback(playbackSample.path, using: connection)
+            let previewTimings = try await checkQuickPreviewPlayback(playbackSample.path, using: connection)
+            timings.merge(previewTimings) { _, later in later }
             checks.append("原生播放器显示首帧，快速换片只播放最终素材，关闭后停止播放")
             checks.append("后台准备时保持暂停，切换后直接复用已准备的原生播放器")
             let restored = try await checkWorkspaceRestart(options.directory, using: connection)

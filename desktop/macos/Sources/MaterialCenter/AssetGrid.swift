@@ -5,14 +5,56 @@ import SwiftUI
 @MainActor
 final class PosterStore {
     private let images = NSCache<NSString, NSImage>()
+    private let diskQueue = OperationQueue()
+    private var diskLoads: [String: Task<Void, Never>] = [:]
     private var loading: Set<String> = []
     private var latestFailure: [String: Date] = [:]
 
-    init() { images.countLimit = 320 }
+    init() {
+        let system = ProcessInfo.processInfo
+        let memoryMiB = Int(system.physicalMemory / 1_048_576)
+        images.countLimit = 768
+        images.totalCostLimit = min(192, max(48, memoryMiB / 64)) * 1_048_576
+        diskQueue.maxConcurrentOperationCount = min(8, max(2, system.activeProcessorCount / 2))
+    }
+
+    private func assetKey(_ asset: Asset) -> String {
+        asset.posterKey ?? "\(asset.path):\(asset.modified ?? 0):\(asset.size ?? 0)"
+    }
+
+    func memoryPoster(_ asset: Asset) -> NSImage? {
+        images.object(forKey: assetKey(asset) as NSString)
+    }
+
+    func cachedPoster(_ asset: Asset, service: LibraryService, prefetch: Bool = false) async -> NSImage? {
+        let key = assetKey(asset)
+        if let cached = images.object(forKey: key as NSString) { return cached }
+        let directories = service.cachedPosterDirectories(for: asset.posterKey)
+        guard !Task.isCancelled, !directories.isEmpty else { return nil }
+        if let pending = diskLoads[key] {
+            await pending.value
+        } else {
+            // 本机封面使用独立队列，滚动到已缓存素材时不用等待 NAS 缩略图。
+            let task = Task {
+                defer { diskLoads.removeValue(forKey: key) }
+                let thumbnail: CGImage? = await withCheckedContinuation { continuation in
+                    let operation = BlockOperation {
+                        continuation.resume(returning: Self.decodeCached(directories))
+                    }
+                    operation.queuePriority = prefetch ? .low : .high
+                    diskQueue.addOperation(operation)
+                }
+                if let thumbnail { _ = remember(thumbnail, for: key) }
+            }
+            diskLoads[key] = task
+            await task.value
+        }
+        return images.object(forKey: key as NSString)
+    }
 
     func asset(_ asset: Asset, service: LibraryService, offline: Bool) async -> NSImage? {
-        let key = asset.posterKey ?? "\(asset.path):\(asset.modified ?? 0)"
-        return await image(key, cachedIn: service.cachedPosterDirectories(for: asset.posterKey)) {
+        if let cached = await cachedPoster(asset, service: service) { return cached }
+        return await image(assetKey(asset)) {
             var query = asset.identity
             query["grid"] = true
             query["cached_only"] = offline
@@ -30,9 +72,7 @@ final class PosterStore {
         }
     }
 
-    private func image(
-        _ key: String, cachedIn directories: [URL] = [], source: @MainActor () async throws -> URL?
-    ) async -> NSImage? {
+    private func image(_ key: String, source: @MainActor () async throws -> URL?) async -> NSImage? {
         while !Task.isCancelled && (loading.count >= 24 || loading.contains(key)) {
             if let cached = images.object(forKey: key as NSString) { return cached }
             try? await Task.sleep(for: .milliseconds(30))
@@ -42,38 +82,36 @@ final class PosterStore {
         if let failure = latestFailure[key], Date().timeIntervalSince(failure) < 5 { return nil }
         loading.insert(key)
         defer { loading.remove(key) }
-        var thumbnail: CGImage?
-        if !directories.isEmpty {
-            thumbnail = await Task.detached(priority: .utility) { () -> CGImage? in
-                for directory in directories {
-                    let url = directory.appendingPathComponent("poster.jpg")
-                    guard let image = Self.decode(url) else { continue }
-                    // 与素材服务共用缓存回收时间，每分钟最多更新一次。
-                    let now = Date()
-                    if let modified = try? directory.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate,
-                       now.timeIntervalSince(modified) >= 60 {
-                        try? FileManager.default.setAttributes([.modificationDate: now], ofItemAtPath: directory.path)
-                    }
-                    return image
-                }
-                return nil
-            }.value
+        if let url = try? await source(), !Task.isCancelled,
+           let thumbnail = await Task.detached(priority: .utility, operation: { Self.decode(url) }).value {
+            return remember(thumbnail, for: key)
         }
-        if thumbnail == nil {
-            guard !Task.isCancelled else { return nil }
-            if let url = try? await source() {
-                thumbnail = await Task.detached(priority: .utility) { Self.decode(url) }.value
+        guard !Task.isCancelled else { return nil }
+        latestFailure[key] = Date()
+        if latestFailure.count > 512 {
+            latestFailure = latestFailure.filter { Date().timeIntervalSince($0.value) < 5 }
+        }
+        return nil
+    }
+
+    private func remember(_ thumbnail: CGImage, for key: String) -> NSImage {
+        let image = NSImage(cgImage: thumbnail, size: .zero)
+        images.setObject(image, forKey: key as NSString, cost: thumbnail.bytesPerRow * thumbnail.height)
+        return image
+    }
+
+    nonisolated private static func decodeCached(_ directories: [URL]) -> CGImage? {
+        for directory in directories {
+            guard let image = decode(directory.appendingPathComponent("poster.jpg")) else { continue }
+            // 与素材服务共用缓存回收时间，每分钟最多更新一次。
+            let now = Date()
+            if let modified = try? directory.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate,
+               now.timeIntervalSince(modified) >= 60 {
+                try? FileManager.default.setAttributes([.modificationDate: now], ofItemAtPath: directory.path)
             }
+            return image
         }
-        let result = thumbnail.map { NSImage(cgImage: $0, size: .zero) }
-        if let result { images.setObject(result, forKey: key as NSString) }
-        else {
-            latestFailure[key] = Date()
-            if latestFailure.count > 512 {
-                latestFailure = latestFailure.filter { Date().timeIntervalSince($0.value) < 5 }
-            }
-        }
-        return result
+        return nil
     }
 
     nonisolated private static func decode(_ url: URL) -> CGImage? {
@@ -198,23 +236,33 @@ final class AssetTile: NSCollectionViewItem {
         representedKey = ""
     }
 
-    func display(key: String, name: String, summary: String, symbol: String,
+    func display(key: String, name: String, summary: String, symbol: String, cached: NSImage? = nil,
                  load: (@MainActor () async -> NSImage?)? = nil) {
         _ = view
-        guard representedKey != key || nameLabel.stringValue != name || detail.stringValue != summary else { return }
+        if nameLabel.stringValue != name {
+            nameLabel.stringValue = name
+            view.setAccessibilityLabel(name)
+        }
+        if detail.stringValue != summary { detail.stringValue = summary }
+        // 标签或详情文字变化时保留同一素材的封面和进行中的读取。
+        if representedKey == key {
+            if let cached, cover !== cached {
+                cover = cached
+                if hoverPosition == nil { poster.image = cached }
+            }
+            return
+        }
         request?.cancel()
+        request = nil
         representedKey = key
-        nameLabel.stringValue = name
-        detail.stringValue = summary
         hover?.cancel()
         hover = nil
         hoverPosition = nil
         poster.moved = nil
         poster.exited = nil
-        cover = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
+        cover = cached ?? NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
         poster.image = cover
-        view.setAccessibilityLabel(name)
-        if let load {
+        if cached == nil, let load {
             request = Task { [weak self] in
                 guard let image = await load(), !Task.isCancelled, self?.representedKey == key else { return }
                 self?.cover = image
@@ -316,6 +364,15 @@ struct AssetGrid: NSViewRepresentable {
         private var latestFolders: [CatalogFolder] = []
         private var lastWidth: CGFloat = 0
         private var syncing = false
+        private var posterPrefetch: Task<Void, Never>?
+        private var lastPosterWindow: PosterWindow?
+
+        private struct PosterWindow: Equatable {
+            let view: UUID
+            let pageChange: Int
+            let first: Int
+            let last: Int
+        }
 
         init(_ parent: AssetGrid) { self.parent = parent }
 
@@ -345,6 +402,9 @@ struct AssetGrid: NSViewRepresentable {
         func stop() {
             if let scrollToken { NotificationCenter.default.removeObserver(scrollToken) }
             scrollToken = nil
+            posterPrefetch?.cancel()
+            posterPrefetch = nil
+            lastPosterWindow = nil
         }
 
         func update() {
@@ -417,7 +477,32 @@ struct AssetGrid: NSViewRepresentable {
                     view.collectionViewLayout?.invalidateLayout()
                 }
                 let indices = view.indexPathsForVisibleItems().filter { $0.section == 1 }.map(\.item)
-                if let first = indices.min(), let last = indices.max() { parent.model.visible(first: first, last: last) }
+                if let first = indices.min(), let last = indices.max() {
+                    parent.model.visible(first: first, last: last)
+                    prefetchCachedPosters(first: first, last: last)
+                }
+            }
+        }
+
+        private func prefetchCachedPosters(first: Int, last: Int) {
+            let model = parent.model
+            let window = PosterWindow(view: model.viewID, pageChange: model.changedPages, first: first, last: last)
+            guard lastPosterWindow != window, let service = model.service else { return }
+            let movingUp = lastPosterWindow.map { window.view == $0.view && first < $0.first } ?? false
+            lastPosterWindow = window
+            posterPrefetch?.cancel()
+            posterPrefetch = Task { [posters] in
+                try? await Task.sleep(for: .milliseconds(60))
+                guard !Task.isCancelled, model.viewID == window.view else { return }
+                let ahead = min(18, max(6, last - first + 1))
+                let before = max(0, first - (movingUp ? ahead : 6))..<first
+                let after = (last + 1)..<max(last + 1, min(model.total, last + 1 + (movingUp ? 6 : ahead)))
+                let assets = (Array(before) + Array(after)).compactMap { model.asset(at: $0) }
+                await withTaskGroup(of: Void.self) { group in
+                    for asset in assets {
+                        group.addTask { _ = await posters.cachedPoster(asset, service: service, prefetch: true) }
+                    }
+                }
             }
         }
 
@@ -426,7 +511,7 @@ struct AssetGrid: NSViewRepresentable {
             guard let service = model.service else { return }
             if path.section == 0, model.folders.indices.contains(path.item), let root = model.currentLibrary {
                 let folder = model.folders[path.item]
-                tile.display(key: folder.id, name: folder.name, summary: "\(folder.count.formatted()) 项", symbol: "folder") { [posters] in
+                tile.display(key: "\(folder.id):\(folder.count)", name: folder.name, summary: "\(folder.count.formatted()) 项", symbol: "folder") { [posters] in
                     await posters.folder(folder, source: root.path, service: service)
                 }
             } else if let asset = model.asset(at: path.item) {
@@ -442,8 +527,8 @@ struct AssetGrid: NSViewRepresentable {
                 default: "doc"
                 }
                 let offline = model.catalog?.roots.first(where: { $0.id == asset.root })?.available == false
-                tile.display(key: asset.posterKey ?? "\(asset.id):\(asset.modified ?? 0)", name: asset.name,
-                             summary: info, symbol: symbol) { [posters] in
+                tile.display(key: asset.posterKey ?? "\(asset.id):\(asset.modified ?? 0):\(asset.size ?? 0)", name: asset.name,
+                             summary: info, symbol: symbol, cached: posters.memoryPoster(asset)) { [posters] in
                     await posters.asset(asset, service: service, offline: offline)
                 }
                 if asset.kind == "video" && !offline { tile.enableHover(for: asset, service: service) }
