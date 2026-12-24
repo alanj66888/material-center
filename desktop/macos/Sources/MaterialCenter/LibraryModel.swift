@@ -29,7 +29,7 @@ final class LibraryModel: ObservableObject {
     private(set) var service: LibraryService?
     private var lastRoot: Int?
     private var pages: [Int: [Asset]] = [:]
-    private var inFlight: Set<Int> = []
+    private var inFlight: [Int: Task<CatalogPage?, Never>] = [:]
     private var loadedOrder: [Int] = []
     private var assetRevision: String?
     private var structureRevision: String?
@@ -431,7 +431,8 @@ final class LibraryModel: ObservableObject {
             }) : []
             pages = [page.offset: page.files]
             loadedOrder = [page.offset]
-            inFlight = []
+            for pending in inFlight.values { pending.cancel() }
+            inFlight.removeAll()
             assetRevision = snapshot.browseRevisions[target.revisionKey]
             loadedRoute = target
             total = page.total
@@ -470,16 +471,18 @@ final class LibraryModel: ObservableObject {
         return items[index - offset]
     }
 
-    func neighbor(of asset: Asset, offset: Int) -> Asset? {
-        for (start, items) in pages {
-            if let index = items.firstIndex(where: { $0.id == asset.id }) {
-                let target = start + index + offset
-                guard (0..<total).contains(target) else { return nil }
-                if let next = self.asset(at: target) { return next }
-                loadPage(target / Self.pageSize * Self.pageSize)
-            }
-        }
-        return nil
+    func canPreview(at index: Int, in origin: UUID) -> Bool {
+        origin == viewID && loadedRoute == route && route.mode != "trash" && (0..<total).contains(index)
+    }
+
+    func previewAsset(at index: Int, in origin: UUID) async -> Asset? {
+        guard canPreview(at: index, in: origin), !Task.isCancelled else { return nil }
+        if let asset = asset(at: index) { return asset }
+        let offset = index / Self.pageSize * Self.pageSize
+        let page = await loadPage(offset)?.value
+        guard canPreview(at: index, in: origin), !Task.isCancelled,
+              let page, page.offset == offset, page.files.indices.contains(index - offset) else { return nil }
+        return page.files[index - offset]
     }
 
     func visible(first: Int, last: Int) {
@@ -508,21 +511,23 @@ final class LibraryModel: ObservableObject {
         }
     }
 
-    private func loadPage(_ offset: Int) {
-        guard pages[offset] == nil, !inFlight.contains(offset), let service, let catalog,
-              let current = loadedRoute, current == route else { return }
-        inFlight.insert(offset)
+    @discardableResult
+    private func loadPage(_ offset: Int) -> Task<CatalogPage?, Never>? {
+        guard pages[offset] == nil, let service, let catalog,
+              let current = loadedRoute, current == route else { return nil }
+        if let pending = inFlight[offset] { return pending }
         let origin = viewID
         var query: [String: Any] = current.query(catalog)
         query["revision"] = assetRevision
         query["offset"] = String(offset)
         query["limit"] = String(Self.pageSize)
         query["poster_keys"] = true
-        Task {
-            defer { if viewID == origin { inFlight.remove(offset) } }
+        // 网格预取和快速预览共用同一项读取，页面未缓存时也只请求一次。
+        let task = Task<CatalogPage?, Never> {
+            defer { if viewID == origin { inFlight.removeValue(forKey: offset) } }
             do {
                 let page: CatalogPage = try await service.call("items", query)
-                guard viewID == origin, current == route else { return }
+                guard !Task.isCancelled, viewID == origin, current == route else { return nil }
                 pages[offset] = page.files
                 loadedOrder.append(offset)
                 if loadedOrder.count > 8, let expired = loadedOrder.first(where: { abs($0 - first) > Self.pageSize * 2 }) {
@@ -530,12 +535,16 @@ final class LibraryModel: ObservableObject {
                     loadedOrder.removeAll { $0 == expired }
                 }
                 changedPages += 1
+                return page
             } catch let error as LibraryError where error.status == 409 {
-                return
+                return nil
             } catch {
-                if viewID == origin { status = error.localizedDescription }
+                if !Task.isCancelled && viewID == origin && current == route { status = error.localizedDescription }
+                return nil
             }
         }
+        inFlight[offset] = task
+        return task
     }
 
     func select(assets: [Asset], folder: CatalogFolder?) {

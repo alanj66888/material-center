@@ -266,7 +266,7 @@ struct AssetGrid: NSViewRepresentable {
     @ObservedObject var model: LibraryModel
     let confirmTrash: ([Asset]) -> Void
     let rename: (Asset) -> Void
-    let quickLook: (Asset) -> Void
+    let quickLook: (Asset, Int) -> Void
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
@@ -331,7 +331,7 @@ struct AssetGrid: NSViewRepresentable {
                 if path.section == 0 {
                     open(path)
                 } else if path.section == 1, let asset = parent.model.asset(at: path.item) {
-                    parent.quickLook(asset)
+                    parent.quickLook(asset, path.item)
                 }
             }
             view.selectedMenu = { [weak self] in self?.contextMenu($0) }
@@ -495,7 +495,7 @@ struct AssetGrid: NSViewRepresentable {
             let selected = parent.model.selected
             let batch = selected.contains(where: { $0.id == item.id }) ? selected : [item]
             add(menu, "打开原文件") { [weak self] in self?.open(path) }
-            add(menu, "快速预览") { [weak self] in self?.parent.quickLook(item) }
+            add(menu, "快速预览") { [weak self] in self?.parent.quickLook(item, path.item) }
             add(menu, "在 Finder 中显示") { NSWorkspace.shared.activateFileViewerSelecting(batch.map { URL(fileURLWithPath: $0.path) }) }
             add(menu, "复制路径") {
                 NSPasteboard.general.clearContents()

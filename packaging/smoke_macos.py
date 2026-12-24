@@ -21,6 +21,12 @@ def search_fixtures(sample):
         file.write_text("搜索素材样本", encoding="utf-8")
 
 
+def preview_fixtures(sample):
+    sample.mkdir(parents=True)
+    for position in range(324):
+        (sample / f"排片-{position:03}.txt").write_text("预览素材样本", encoding="utf-8")
+
+
 def smoke(app):
     executable = app.resolve() / "Contents/MacOS/MaterialCenter"
     if not executable.is_file():
@@ -33,6 +39,7 @@ def smoke(app):
         for file, color in ((samples / "根目录.png", "red"), (nested / "风景.png", "green"), (nested / "项目.png", "blue")):
             Image.new("RGB", (300, 180), color).save(file)
         search_fixtures(folder / "搜索测试")
+        preview_fixtures(folder / "预览翻页")
         report = folder / "result.json"
         subprocess.run(
             [str(executable), "--data-dir", str(folder / "index"), "--smoke-samples", str(samples),

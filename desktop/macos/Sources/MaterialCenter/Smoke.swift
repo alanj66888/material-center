@@ -55,6 +55,8 @@ extension LibraryModel {
             let sample = options.folder.deletingLastPathComponent().appendingPathComponent("搜索测试")
             checks += try await checkSearchAndAssistant(first: sample.appendingPathComponent("样本甲").path,
                                                         second: sample.appendingPathComponent("样本乙").path, using: connection)
+            let previewSample = options.folder.deletingLastPathComponent().appendingPathComponent("预览翻页")
+            checks += try await checkQuickPreviewPaging(previewSample.path)
         } catch {
             failure = error.localizedDescription
         }
@@ -149,6 +151,41 @@ extension LibraryModel {
                 "默认按相关度排列，清空搜索恢复目录排序",
                 "切换主窗口后仍按引用范围本机查找并打开对应结果",
                 "零模型调用生成评分方案，审核后仅修改引用范围"]
+    }
+
+    func checkQuickPreviewPaging(_ path: String) async throws -> [String] {
+        await scan(path: path)
+        guard let root = catalog?.roots.first(where: { $0.path == path }) else {
+            throw LibraryError(message: "预览测试库未连接。")
+        }
+        navigate(Route(root: root.id, mode: "folder", sort: "name", recursive: false))
+        let boundary = Self.pageSize * 2
+        try await until { self.total == 324 && self.asset(at: 0)?.name == "排片-000.txt" }
+        guard let selected = asset(at: 0), asset(at: boundary) == nil else {
+            throw LibraryError(message: "预览测试缺少已选素材或目标页已在缓存中。")
+        }
+        select(assets: [selected], folder: nil)
+        let origin = viewID
+
+        async let next = previewAsset(at: boundary, in: origin)
+        async let following = previewAsset(at: boundary + 1, in: origin)
+        let (firstMatch, secondMatch) = await (next, following)
+        guard firstMatch?.name == "排片-320.txt", secondMatch?.name == "排片-321.txt",
+              selection?.id == selected.id, viewID == origin else {
+            throw LibraryError(message: "快速预览未载入目标页，或改变了网格选中项。")
+        }
+
+        let previous = await previewAsset(at: boundary - 1, in: origin)
+        let pastEnd = await previewAsset(at: total, in: origin)
+        let beforeStart = await previewAsset(at: -1, in: origin)
+        guard previous?.name == "排片-319.txt", pastEnd == nil, beforeStart == nil else {
+            throw LibraryError(message: "快速预览向前翻页或边界处理失败。")
+        }
+        search("排片-000")
+        let stale = await previewAsset(at: 0, in: origin)
+        guard stale == nil else { throw LibraryError(message: "旧视图的预览请求返回了素材。") }
+        try await until { !self.searchPending && self.total == 1 }
+        return ["快速预览双向跨页、并发读取同一页且保留网格选中项", "快速预览拒绝越界和已切换视图的请求"]
     }
 
     private func until(_ ready: () -> Bool) async throws {

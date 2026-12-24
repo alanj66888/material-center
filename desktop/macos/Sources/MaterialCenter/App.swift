@@ -86,7 +86,8 @@ struct WorkspaceView: View {
     @Environment(\.openWindow) private var openWindow
     @State private var input: Input?
     @State private var confirmation: Confirmation?
-    @State private var quickAsset: Asset?
+    @State private var quickPreview: QuickPreviewSelection?
+    @State private var quickTarget: Int?
     @State private var receivingFolders = false
 
     private struct Input: Identifiable {
@@ -100,6 +101,12 @@ struct WorkspaceView: View {
         let title: String
         let detail: String
         let action: () -> Void
+    }
+
+    private struct QuickPreviewSelection {
+        let asset: Asset
+        let index: Int
+        let view: UUID
     }
 
     var body: some View {
@@ -132,21 +139,8 @@ struct WorkspaceView: View {
             TextEntry(title: request.title, label: request.label, initial: request.initial, accept: request.accept)
         }
         .sheet(isPresented: $showFilters) { FilterSheet(model: model) }
-        .sheet(item: $quickAsset) { asset in
-            VStack(alignment: .leading, spacing: 12) {
-                Text(asset.name).font(.title3)
-                PreviewContent(asset: asset, model: model)
-                HStack {
-                    Button("上一项", systemImage: "chevron.left") {
-                        if let neighbor = model.neighbor(of: asset, offset: -1) { quickAsset = neighbor }
-                    }.keyboardShortcut(.leftArrow, modifiers: [])
-                    Button("下一项", systemImage: "chevron.right") {
-                        if let neighbor = model.neighbor(of: asset, offset: 1) { quickAsset = neighbor }
-                    }.keyboardShortcut(.rightArrow, modifiers: [])
-                    Spacer()
-                    Button("关闭") { quickAsset = nil }.keyboardShortcut(.cancelAction)
-                }
-            }.padding(18).frame(minWidth: 480, idealWidth: 640)
+        .sheet(isPresented: Binding(get: { quickPreview != nil }, set: { if !$0 { closeQuickPreview() } })) {
+            quickPreviewSheet
         }
         .alert(confirmation?.title ?? "", isPresented: Binding(get: { confirmation != nil }, set: {
             if !$0 { confirmation = nil }
@@ -159,6 +153,51 @@ struct WorkspaceView: View {
         })) {
             Button("确定", role: .cancel) {}
         } message: { Text(model.issue ?? "") }
+    }
+
+    @ViewBuilder private var quickPreviewSheet: some View {
+        if let current = quickPreview {
+            VStack(alignment: .leading, spacing: 12) {
+                Text(current.asset.name).font(.title3)
+                PreviewContent(asset: current.asset, model: model).id(current.asset.id)
+                HStack {
+                    Button("上一项", systemImage: "chevron.left") { moveQuickPreview(-1) }
+                        .keyboardShortcut(.leftArrow, modifiers: [])
+                        .disabled(!model.canPreview(at: (quickTarget ?? current.index) - 1, in: current.view))
+                    Button("下一项", systemImage: "chevron.right") { moveQuickPreview(1) }
+                        .keyboardShortcut(.rightArrow, modifiers: [])
+                        .disabled(!model.canPreview(at: (quickTarget ?? current.index) + 1, in: current.view))
+                    if quickTarget != nil { ProgressView().controlSize(.small).accessibilityLabel("正在读取素材") }
+                    Spacer()
+                    Button("关闭", action: closeQuickPreview).keyboardShortcut(.cancelAction)
+                }
+            }
+            .padding(18).frame(minWidth: 480, idealWidth: 640)
+            .task(id: quickTarget) {
+                guard let target = quickTarget else { return }
+                let asset = await model.previewAsset(at: target, in: current.view)
+                guard !Task.isCancelled, quickPreview?.view == current.view, quickTarget == target else { return }
+                if let asset { quickPreview = QuickPreviewSelection(asset: asset, index: target, view: current.view) }
+                quickTarget = nil
+            }
+        }
+    }
+
+    private func moveQuickPreview(_ offset: Int) {
+        guard let current = quickPreview else { return }
+        let target = (quickTarget ?? current.index) + offset
+        guard model.canPreview(at: target, in: current.view) else { return }
+        if let asset = model.asset(at: target) {
+            quickTarget = nil
+            quickPreview = QuickPreviewSelection(asset: asset, index: target, view: current.view)
+        } else {
+            quickTarget = target
+        }
+    }
+
+    private func closeQuickPreview() {
+        quickTarget = nil
+        quickPreview = nil
     }
 
     @ViewBuilder
@@ -215,7 +254,11 @@ struct WorkspaceView: View {
                         }
                     }
                 } else {
-                    AssetGrid(model: model, confirmTrash: confirmTrash, rename: rename, quickLook: { quickAsset = $0 })
+                    AssetGrid(model: model, confirmTrash: confirmTrash, rename: rename, quickLook: { asset, index in
+                        guard model.asset(at: index)?.id == asset.id else { return }
+                        quickTarget = nil
+                        quickPreview = QuickPreviewSelection(asset: asset, index: index, view: model.viewID)
+                    })
                 }
             }
             footer
