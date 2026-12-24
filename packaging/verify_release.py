@@ -228,6 +228,8 @@ def windows_audit():
             == (ROOT / "server.py").read_bytes()
         )
         for module in (
+            "folder_picker.py",
+            "tag_notifications.py",
             "catalog_index.py",
             "scan_jobs.py",
             "preview_jobs.py",
@@ -235,6 +237,11 @@ def windows_audit():
             "library_features.py",
             "media_support.py",
             "document_previews.py",
+            "design_previews.py",
+            "blend_previews.py",
+            "mesh_previews.py",
+            "glb_materials.py",
+            "mesh_raster.py",
             "runtime_support.py",
             "app_version.py",
         ):
@@ -252,6 +259,12 @@ def windows_audit():
             "resvg_py",
             "fontTools",
             "pypinyin",
+            "psd_tools",
+            "py_aep",
+            "attr",
+            "yaml",
+            "uharfbuzz",
+            "trimesh",
         ):
             assert any(
                 name.startswith(prefix + package + "/") for name in names

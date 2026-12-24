@@ -1,0 +1,12 @@
+[package]
+name = "materialcenter-fbx-preview"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[lib]
+name = "materialcenter_fbx_preview"
+crate-type = ["cdylib"]
+
+[build-dependencies]
+cc = "1.2"

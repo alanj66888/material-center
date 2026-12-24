@@ -1,0 +1,162 @@
+import AppKit
+import Foundation
+
+struct SmokeOptions {
+    let folder: URL
+    let directory: URL
+    let report: URL
+
+    static func arguments() -> Self? {
+        let arguments = CommandLine.arguments
+        func value(_ option: String) -> URL? {
+            guard let index = arguments.firstIndex(of: option), arguments.indices.contains(index + 1) else { return nil }
+            return URL(fileURLWithPath: arguments[index + 1])
+        }
+        guard let folder = value("--smoke-samples"), let directory = value("--data-dir"),
+              let report = value("--smoke-result") else { return nil }
+        return SmokeOptions(folder: folder, directory: directory, report: report)
+    }
+}
+
+extension LibraryModel {
+    func smoke(_ options: SmokeOptions) async {
+        var checks: [String] = []
+        var failure: String?
+        do {
+            try await start(dataDirectory: options.directory)
+            guard let connection = service else { throw LibraryError(message: "未启动素材服务。") }
+            await scan(path: options.folder.path)
+            try await until { self.total == 3 && self.folders.count == 1 }
+            checks.append("SwiftUI 应用启动后索引已有文件夹")
+            guard let root = currentLibrary, let folder = folders.first else { throw LibraryError(message: "缺少目录。") }
+            openFolder(root: root.id, folder: folder.folder)
+            try await until { self.total == 2 && self.asset(at: 0) != nil }
+            checks.append("AppKit 素材网格进入子目录")
+            guard let item = asset(at: 0) else { throw LibraryError(message: "没有素材。") }
+            select(assets: [item], folder: nil)
+            let poster: MediaPath = try await connection.call("poster", item.identity.merging(["grid": true]) { _, new in new })
+            guard let path = poster.path, FileManager.default.fileExists(atPath: path) else {
+                throw LibraryError(message: "未生成缩略图。")
+            }
+            await edit("tags", assets: [item], values: ["tags": ["测试标签"]])
+            await edit("rating", assets: [item], values: ["rating": 4])
+            try await until { self.selection?.tags?.contains("测试标签") == true && self.selection?.rating == 4 }
+            checks.append("生成缓存缩略图并保存共享标签和评分")
+            var scoped = route
+            scoped.filters.rating = "4+"
+            changeQuery(scoped)
+            try await until { self.total == 1 }
+            await save()
+            let saved: WorkspaceState = try await connection.call("workspace")
+            guard saved.tabs?.first?.route.filters.rating == "4+" else {
+                throw LibraryError(message: "未保存标签页和筛选。")
+            }
+            checks.append("文件夹筛选与素材库标签页保存")
+            let sample = options.folder.deletingLastPathComponent().appendingPathComponent("搜索测试")
+            checks += try await checkSearchAndAssistant(first: sample.appendingPathComponent("样本甲").path,
+                                                        second: sample.appendingPathComponent("样本乙").path, using: connection)
+        } catch {
+            failure = error.localizedDescription
+        }
+        let body: [String: Any] = ["ok": failure == nil, "checks": checks, "error": failure ?? ""]
+        if let data = try? JSONSerialization.data(withJSONObject: body, options: [.sortedKeys]) {
+            try? data.write(to: options.report, options: .atomic)
+        }
+        service?.stop()
+        NSApp.terminate(nil)
+    }
+
+    func checkSearchAndAssistant(first: String, second: String, using connection: LibraryService) async throws -> [String] {
+        struct Match: Decodable { let scope: String; let count: Int }
+        struct Plan: Decodable { let id: String; let count: Int; let status: String }
+        struct Turn: Decodable { let id: Int; let calls: Int; let results: [Match]; let plans: [Plan] }
+        await scan(path: first)
+        await scan(path: second)
+        guard let local = catalog?.roots.first(where: { $0.path == first }),
+              let other = catalog?.roots.first(where: { $0.path == second }) else {
+            throw LibraryError(message: "两个搜索测试库未连接。")
+        }
+        navigate(Route(root: local.id, folder: "项目甲", mode: "folder", sort: "name", recursive: false))
+        try await until { self.total == 1 && self.asset(at: 0)?.name == "澄碧湖现场.txt" }
+        guard let asset = asset(at: 0) else { throw LibraryError(message: "缺少搜索测试素材。") }
+        await edit("tags", assets: [asset], values: ["tags": ["航拍镜头"]])
+
+        let keyword = "航拍镜头 澄碧湖"
+        search("澄碧湖", debounce: true)
+        search(keyword)
+        try await until { !self.searchPending && self.total == 1 && self.asset(at: 0)?.id == asset.id }
+        travel(-1)
+        guard route.folder == "项目甲", !route.hasSearch else {
+            throw LibraryError(message: "后退没有回到搜索前的目录。")
+        }
+        let expected: [(CatalogSearchScope, Int)] = [(.subfolders, 2), (.library, 3), (.all, 4)]
+        for (scope, count) in expected {
+            search(keyword, scope: scope)
+            try await until { !self.searchPending && self.total == count }
+        }
+        guard route.listingSort == "relevance" && self.asset(at: 0)?.id != asset.id else {
+            throw LibraryError(message: "搜索未优先显示命中文件名的素材。")
+        }
+        changeSort("size")
+        try await until { !self.searchPending && self.route.listingSort == "size" }
+        search("")
+        guard route.listingSort == "name" else { throw LibraryError(message: "清除搜索未恢复目录排序。") }
+        search(keyword, scope: .all)
+        try await until { !self.searchPending && self.total == 4 }
+        await save()
+        let state: WorkspaceState = try await connection.call("workspace")
+        guard state.tabs?.first(where: { $0.route.root == local.id })?.route.currentSearchScope == .all,
+              referenceCurrentSearch() else { throw LibraryError(message: "未保存搜索范围或无法引用搜索结果。") }
+
+        navigate(Route(root: other.id, mode: "folder", search: "其他现场", sort: "name"))
+        try await until { !self.searchPending && self.total == 1 && self.asset(at: 0)?.name == "其他现场.txt" }
+        if let current = self.asset(at: 0) { select(assets: [current], folder: nil) }
+        let referenced = assistantContext(scope: "selection")
+        guard referenced["scope_mode"] as? String == "view", (referenced["selection"] as? [[String: Any]])?.isEmpty == true else {
+            throw LibraryError(message: "主窗口已选素材覆盖了正在引用的搜索。")
+        }
+        let turn: Turn = try await connection.call("assistant-run", [
+            "text": "现场", "local_only": true, "context": referenced,
+        ])
+        guard turn.calls == 0, let match = turn.results.first, match.count == 1 else {
+            throw LibraryError(message: "助手没有按引用范围执行本机查找。")
+        }
+        try await browseAssistantResults(turn: turn.id, scope: match.scope)
+        try await until { self.total == 1 && self.asset(at: 0)?.id == asset.id && self.route.listingSort == "relevance" }
+        let edit: Turn = try await connection.call("assistant-run", [
+            "text": "/评分 4", "context": referenced,
+        ])
+        guard edit.calls == 0, let plan = edit.plans.first, plan.status == "ready", plan.count == 4,
+              var query = referenced["query"] as? [String: String] else {
+            throw LibraryError(message: "本机整理未按引用范围生成方案。")
+        }
+        query.removeValue(forKey: "revision")
+        let before: CatalogPage = try await connection.call("items", query)
+        guard before.files.count == 4 && before.files.allSatisfy({ $0.rating == 0 }) else {
+            throw LibraryError(message: "审核之前写入了评分。")
+        }
+        let confirmed: Plan = try await connection.call("assistant-review", ["plan": plan.id, "approve": true])
+        let after: CatalogPage = try await connection.call("items", query)
+        let unrelated: CatalogPage = try await connection.call("items", [
+            "root": String(other.id), "recursive": "1", "search": "其他现场",
+        ])
+        guard confirmed.status == "applied", after.files.count == 4, after.files.allSatisfy({ $0.rating == 4 }),
+              unrelated.files.first?.rating == 0 else {
+            throw LibraryError(message: "评分应用范围不正确。")
+        }
+        assistantSearchReference = nil
+        return ["按名称与标签组合搜索并返回原视图", "切换搜索范围并保存到素材库标签页",
+                "默认按相关度排列，清空搜索恢复目录排序",
+                "切换主窗口后仍按引用范围本机查找并打开对应结果",
+                "零模型调用生成评分方案，审核后仅修改引用范围"]
+    }
+
+    private func until(_ ready: () -> Bool) async throws {
+        for _ in 0..<200 {
+            if ready() { return }
+            if let issue { throw LibraryError(message: issue) }
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        throw LibraryError(message: "等待测试操作超时。")
+    }
+}

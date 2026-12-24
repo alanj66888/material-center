@@ -1,0 +1,140 @@
+name: Native desktop
+on:
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  windows-media:
+    runs-on: ubuntu-24.04
+    container: debian:trixie-slim
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          apt-get update
+          apt-get install -y --no-install-recommends ca-certificates curl python3 make nasm gcc libc6-dev gcc-mingw-w64-x86-64-win32 meson ninja-build pkgconf
+          python3 packaging/prepare_ffmpeg.py win-x64
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MaterialCenter-windows-media
+          include-hidden-files: true
+          path: |
+            .build/release-media-noncommercial/win-x64/ffmpeg/
+            releases/ffmpeg-*-source.tar.xz
+          if-no-files-found: error
+  desktop:
+    needs: windows-media
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: windows-2025
+            target: winui-x64
+          - runner: macos-26
+            target: mac-swiftui-arm64
+    runs-on: ${{ matrix.runner }}
+    env:
+      PYTHONUTF8: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+      - run: |
+          python -m pip install --only-binary=:all: -r desktop/requirements-native.txt
+      - uses: dtolnay/rust-toolchain@stable
+      - if: runner.os == 'Windows'
+        run: |
+          python packaging/prepare_jpegxl.py win-x64
+          python packaging/prepare_jpegxl.py win-x64 --decoder affinity
+          python packaging/prepare_jpegxl.py win-x64 --decoder meshopt
+          python packaging/prepare_jpegxl.py win-x64 --decoder basisu
+          python packaging/prepare_jpegxl.py win-x64 --decoder fbx
+          python packaging/prepare_jpegxl.py win-x64 --decoder mesh-raster
+          python packaging/prepare_jpegxl.py win-x64 --decoder fig
+          python packaging/prepare_jpegxl.py win-x64 --decoder idml
+          python packaging/prepare_libredwg.py win-x64
+      - if: runner.os == 'macOS'
+        run: |
+          python packaging/prepare_jpegxl.py mac-arm64
+          python packaging/prepare_jpegxl.py mac-arm64 --decoder affinity
+          python packaging/prepare_jpegxl.py mac-arm64 --decoder meshopt
+          python packaging/prepare_jpegxl.py mac-arm64 --decoder basisu
+          python packaging/prepare_jpegxl.py mac-arm64 --decoder fbx
+          python packaging/prepare_jpegxl.py mac-arm64 --decoder mesh-raster
+          python packaging/prepare_jpegxl.py mac-arm64 --decoder fig
+          python packaging/prepare_jpegxl.py mac-arm64 --decoder idml
+      - if: runner.os == 'Windows'
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          if (-not (Get-Command ffmpeg -ErrorAction SilentlyContinue)) {
+            choco install ffmpeg -y --no-progress
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+          ffmpeg -version
+      - if: runner.os == 'Windows'
+        uses: actions/download-artifact@v4
+        with:
+          name: MaterialCenter-windows-media
+          path: .
+      - if: runner.os == 'Windows'
+        run: python packaging/build_winui.py --require-media
+      - if: runner.os == 'Windows'
+        run: python packaging/smoke_winui.py --executable releases/native/winui-x64/MaterialCenter/MaterialCenter.WinUI.exe --stream --bundled-media
+      - if: runner.os == 'Windows'
+        run: python packaging/smoke_winui.py --executable releases/native/winui-x64/MaterialCenter/MaterialCenter.WinUI.exe
+      - if: runner.os == 'Windows'
+        run: python packaging/smoke_winui.py --executable releases/native/winui-x64/MaterialCenter/MaterialCenter.WinUI.exe --large
+      - if: runner.os == 'Windows'
+        run: python packaging/smoke_winui.py --executable releases/native/winui-x64/MaterialCenter/MaterialCenter.WinUI.exe --grid-cache
+      - if: runner.os == 'Windows'
+        run: python packaging/smoke_winui.py --executable releases/native/winui-x64/MaterialCenter/MaterialCenter.WinUI.exe --web-parity
+      - if: runner.os == 'Windows'
+        run: python packaging/smoke_winui.py --executable releases/native/winui-x64/MaterialCenter/MaterialCenter.WinUI.exe --layout
+      - if: runner.os == 'macOS'
+        run: |
+          if ! command -v ffmpeg >/dev/null; then
+            brew install ffmpeg
+          fi
+      - if: runner.os == 'macOS'
+        run: python -m unittest discover -s tests -p test_tag_notifications.py
+      - if: runner.os == 'macOS'
+        run: |
+          brew install meson ninja pkgconf
+          python packaging/prepare_libredwg.py mac-arm64
+          python packaging/prepare_ffmpeg.py mac-arm64
+          python packaging/build_native.py --require-media --legacy-wx
+      - if: runner.os == 'macOS'
+        run: python packaging/smoke_native.py --packaged
+      - if: runner.os == 'macOS'
+        run: python packaging/smoke_native.py --packaged --navigation
+      - if: runner.os == 'macOS'
+        run: python packaging/smoke_native.py --packaged --workspace
+      - if: runner.os == 'macOS'
+        run: python packaging/smoke_native.py --packaged --editing
+      - if: runner.os == 'macOS'
+        run: python packaging/smoke_native.py --packaged --drag-drop
+      - if: runner.os == 'macOS'
+        run: python packaging/smoke_native.py --packaged --smb-connect
+      - if: runner.os == 'macOS'
+        run: python packaging/smoke_native.py --packaged --thumbnail-cache
+      - if: runner.os == 'macOS'
+        run: python packaging/smoke_native.py --packaged --source-watch
+      - if: runner.os == 'macOS'
+        run: python packaging/smoke_native.py --packaged --progressive-playback --bundled-media
+      - if: runner.os == 'macOS'
+        run: |
+          python packaging/build_native.py --require-media
+          python packaging/smoke_macos.py
+          ditto -c -k --sequesterRsrc --keepParent releases/native/mac-swiftui-arm64/MaterialCenter.app releases/native/mac-swiftui-arm64/MaterialCenter-mac-swiftui-arm64.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MaterialCenter-native-${{ matrix.target }}
+          path: |
+            releases/native/winui-x64/MaterialCenter/
+            releases/native/mac-swiftui-arm64/MaterialCenter-mac-swiftui-arm64.zip
+          if-no-files-found: error

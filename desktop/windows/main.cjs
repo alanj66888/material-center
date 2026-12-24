@@ -33,7 +33,8 @@ function trusted(event) {
 }
 
 async function waitForBackend() {
-  for (let attempt = 0; attempt < 600; attempt++) {
+  const deadline = Date.now() + 120_000;
+  while (Date.now() < deadline) {
     if (backend.exitCode !== null)
       throw new Error("本地服务启动失败，请查看资料库目录中的 desktop.log。");
     try {
@@ -46,7 +47,7 @@ async function waitForBackend() {
       )
         return url.origin;
     } catch {}
-    await new Promise((resolve) => setTimeout(resolve, 200));
+    await new Promise((resolve) => setTimeout(resolve, 25));
   }
   throw new Error("本地服务启动超时，请退出后重新打开。");
 }

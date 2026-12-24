@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>素材中心 · 本地素材库</title>
     <link rel="icon" type="image/png" href="/app-icon.png" />
-    <link rel="stylesheet" href="/style.css?v=interaction-1.3" />
+    <link rel="stylesheet" href="/style.css?v=read-perf-1" />
   </head>
   <body>
     <aside class="sidebar">
@@ -20,9 +20,9 @@
           ▦ <span>全部素材</span><em id="total">0</em></button
         ><button data-view="favorite">
           ☆ <span>我的收藏</span><em id="favcount">0</em></button
-        ><button data-view="video">▷ <span>视频素材</span></button
-        ><button data-view="image">▧ <span>图片素材</span></button
-        ><button data-view="audio">♫ <span>音频素材</span></button
+        ><button data-view="video">▷ <span>视频素材</span><em id="videoCount">0</em></button
+        ><button data-view="image">▧ <span>图片素材</span><em id="imageCount">0</em></button
+        ><button data-view="audio">♫ <span>音频素材</span><em id="audioCount">0</em></button
         ><button data-view="trash">
           ♧ <span>回收站</span><em id="trashCount">0</em>
         </button>
@@ -305,8 +305,7 @@
       </div>
       <p>
         两台电脑连接 NAS
-        的同一层素材库根目录后，启用共享标签即可互通。记录保存在素材库的隐藏目录，不改写原素材；盘符或挂载路径可以不同。首次启用会合并两端已有标签，之后约每
-        15 秒同步。
+        的同一层素材库根目录后，应用会自动启用共享标签。记录保存在素材库的隐藏目录，不改写原素材；盘符或挂载路径可以不同。首次启用会合并两端已有标签，Windows 收到文件变更通知后立即同步，其他情况下每 2 秒检查更新。
       </p>
       <div id="sharedRoots"></div>
     </dialog>
@@ -322,7 +321,7 @@
             required
           /><button type="button" id="choose">选择文件夹…</button>
         </div>
-        <p class="hint">只建立本地索引，不移动或修改原文件。</p>
+        <p class="hint">原文件保持不动。连接 NAS 时会自动启用共享标签，并在素材库中保存共享记录。</p>
         <p id="connectError" class="inline-error" role="alert"></p>
         <button class="primary" id="scan" type="submit">连接并扫描</button>
       </form>
@@ -427,10 +426,10 @@
     </div>
     <div id="toast" role="status"></div>
     <script src="/library.js?v=feature-1.1"></script>
-    <script src="/features.js?v=interaction-1.3"></script>
+    <script src="/features.js?v=preview-priority-1"></script>
     <script src="/preferences.js?v=interaction-1.3"></script>
-    <script src="/catalog.js?v=interaction-1.3"></script>
+    <script src="/catalog.js?v=cold-preview-1"></script>
     <script src="/selection.js?v=selection-1.3"></script>
-    <script src="/app.js?v=interaction-1.3"></script>
+    <script src="/app.js?v=cold-preview-1"></script>
   </body>
 </html>
