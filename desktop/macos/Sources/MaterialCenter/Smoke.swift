@@ -1,5 +1,6 @@
 import AppKit
 import AVKit
+import Combine
 import Foundation
 
 struct SmokeOptions {
@@ -22,6 +23,7 @@ struct SmokeOptions {
 extension LibraryModel {
     func smoke(_ options: SmokeOptions) async {
         var checks: [String] = []
+        var timings: [String: Double] = [:]
         var failure: String?
         do {
             try await start(dataDirectory: options.directory)
@@ -59,11 +61,12 @@ extension LibraryModel {
             let previewSample = options.folder.deletingLastPathComponent().appendingPathComponent("预览翻页")
             checks += try await checkQuickPreviewPaging(previewSample.path)
             let playbackSample = options.folder.deletingLastPathComponent().appendingPathComponent("预览播放")
-            checks += try await checkQuickPreviewPlayback(playbackSample.path, using: connection)
+            timings = try await checkQuickPreviewPlayback(playbackSample.path, using: connection)
+            checks.append("原生播放器显示首帧，快速换片只播放最终素材，关闭后停止播放")
         } catch {
             failure = error.localizedDescription
         }
-        let body: [String: Any] = ["ok": failure == nil, "checks": checks, "error": failure ?? ""]
+        let body: [String: Any] = ["ok": failure == nil, "checks": checks, "timings_ms": timings, "error": failure ?? ""]
         if let data = try? JSONSerialization.data(withJSONObject: body, options: [.sortedKeys]) {
             try? data.write(to: options.report, options: .atomic)
         }
@@ -222,7 +225,7 @@ extension LibraryModel {
                 "标签和排序更新后重新定位预览素材", "快速预览拒绝越界和已切换视图的请求"]
     }
 
-    func checkQuickPreviewPlayback(_ path: String, using connection: LibraryService) async throws -> [String] {
+    func checkQuickPreviewPlayback(_ path: String, using connection: LibraryService) async throws -> [String: Double] {
         await scan(path: path)
         guard let root = catalog?.roots.first(where: { $0.path == path }) else {
             throw LibraryError(message: "预览播放测试库未连接。")
@@ -236,25 +239,67 @@ extension LibraryModel {
         }
 
         let superseded = MediaPreview()
-        let current = MediaPreview()
+        let frame = NSRect(x: 200, y: 200, width: 320, height: 180)
+        let window = NSWindow(contentRect: frame, styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.title = "视频首帧测试"
+        let surface = PreviewPlayerView(frame: NSRect(origin: .zero, size: frame.size))
+        window.contentView = surface
+        window.orderFront(nil)
         defer {
             superseded.stop()
-            current.stop()
+            surface.detachPlayer()
+            window.close()
         }
+
+        var timings = try await measureFirstFrame(first, using: connection, surface: surface, delay: .zero, label: "首次打开")
         superseded.play(first, using: connection, offline: false, startDelay: .milliseconds(40))
         superseded.stop()
-        current.play(last, using: connection, offline: false, startDelay: .milliseconds(40))
-        try await until { current.error != nil || (current.player?.currentTime().seconds ?? 0) > 0 }
-        guard let player = current.player, player.rate > 0,
-              (player.currentItem?.asset as? AVURLAsset)?.url.lastPathComponent == last.name,
-              superseded.player == nil, superseded.error == nil else {
-            throw LibraryError(message: current.error ?? "快速换片未播放最后选定的视频。")
+        let switched = try await measureFirstFrame(last, using: connection, surface: surface, delay: .milliseconds(40), label: "快速换片")
+        guard superseded.player == nil, superseded.error == nil else {
+            throw LibraryError(message: "快速换片仍在读取已跳过的视频。")
         }
-        current.stop()
-        guard player.rate == 0, current.player == nil, !current.preparing else {
+        timings.merge(switched) { _, later in later }
+        return timings
+    }
+
+    private func measureFirstFrame(_ asset: Asset, using connection: LibraryService, surface: PreviewPlayerView,
+                                   delay: Duration, label: String) async throws -> [String: Double] {
+        let playback = MediaPreview()
+        let started = DispatchTime.now().uptimeNanoseconds
+        func elapsed() -> Double { Double(DispatchTime.now().uptimeNanoseconds - started) / 1_000_000 }
+        var sourceReady: Double?
+        var playerReady: Double?
+        var firstFrame: Double?
+        let attachment = playback.$player.sink { candidate in
+            guard let candidate else { return }
+            surface.display(candidate) { _ in firstFrame = elapsed() }
+        }
+        defer {
+            attachment.cancel()
+            surface.detachPlayer()
+            playback.stop()
+        }
+        playback.play(asset, using: connection, offline: false, startDelay: delay) { stage in
+            switch stage {
+            case .source: sourceReady = elapsed()
+            case .player: playerReady = elapsed()
+            }
+        }
+        try await until {
+            playback.error != nil || (firstFrame != nil && (playback.player?.currentTime().seconds ?? 0) > 0)
+        }
+        guard let player = playback.player, player.rate > 0,
+              (player.currentItem?.asset as? AVURLAsset)?.url.lastPathComponent == asset.name,
+              surface.isReadyForDisplay, let sourceReady, let playerReady, let firstFrame,
+              sourceReady <= playerReady, playerReady <= firstFrame else {
+            throw LibraryError(message: playback.error ?? "没有按预期显示 \(asset.name) 的首帧。")
+        }
+        playback.stop()
+        guard player.rate == 0, playback.player == nil, !playback.preparing else {
             throw LibraryError(message: "关闭快速预览后视频仍在播放。")
         }
-        return ["快速换片后自动播放最终视频，关闭时立即停止旧播放器"]
+        return ["\(label)选源": sourceReady, "\(label)播放器就绪": playerReady, "\(label)首帧就绪": firstFrame]
     }
 
     private func until(_ ready: () -> Bool) async throws {

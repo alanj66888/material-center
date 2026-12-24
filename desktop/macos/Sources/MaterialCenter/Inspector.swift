@@ -3,20 +3,49 @@ import SwiftUI
 
 struct PlayerSurface: NSViewRepresentable {
     let player: AVPlayer
-    func makeNSView(context: Context) -> AVPlayerView {
-        let view = AVPlayerView()
-        view.controlsStyle = .inline
-        view.videoGravity = .resizeAspect
-        view.player = player
-        return view
+    var onFirstFrame: ((AVPlayer) -> Void)? = nil
+
+    func makeNSView(context: Context) -> PreviewPlayerView {
+        PreviewPlayerView()
     }
-    func updateNSView(_ view: AVPlayerView, context: Context) {
-        if view.player !== player { view.player = player }
+    func updateNSView(_ view: PreviewPlayerView, context: Context) {
+        view.display(player, onFirstFrame: onFirstFrame)
+    }
+    static func dismantleNSView(_ view: PreviewPlayerView, coordinator: ()) {
+        view.detachPlayer()
+    }
+}
+
+final class PreviewPlayerView: AVPlayerView {
+    private var frameObservation: NSKeyValueObservation?
+
+    func display(_ current: AVPlayer, onFirstFrame: ((AVPlayer) -> Void)?) {
+        guard player !== current else { return }
+        frameObservation = nil
+        controlsStyle = .inline
+        videoGravity = .resizeAspect
+        player = current
+        guard let onFirstFrame else { return }
+        frameObservation = observe(\.isReadyForDisplay, options: [.initial, .new]) { [weak current] view, _ in
+            Task { @MainActor [weak view] in
+                guard let view, let current, view.player === current, view.isReadyForDisplay,
+                      view.frameObservation != nil else { return }
+                view.frameObservation = nil
+                onFirstFrame(current)
+            }
+        }
+    }
+
+    func detachPlayer() {
+        frameObservation = nil
+        player = nil
     }
 }
 
 @MainActor
 final class MediaPreview: ObservableObject {
+    enum Readiness: String { case source, player }
+
     @Published private(set) var player: AVPlayer?
     @Published private(set) var preparing = false
     @Published private(set) var error: String?
@@ -25,11 +54,14 @@ final class MediaPreview: ObservableObject {
     private var lease: String?
     private var service: LibraryService?
     private var generation = UUID()
+    private var onReadiness: ((Readiness) -> Void)?
 
     func play(_ asset: Asset, using connection: LibraryService, offline: Bool, startAt: Int? = nil,
-              localPreview: String? = nil, startDelay: Duration = .zero) {
+              localPreview: String? = nil, startDelay: Duration = .zero,
+              onReadiness: ((Readiness) -> Void)? = nil) {
         stop()
         service = connection
+        self.onReadiness = onReadiness
         error = nil
         let token = generation
         preparing = true
@@ -69,6 +101,7 @@ final class MediaPreview: ObservableObject {
             return
         }
         lease = source.lease
+        onReadiness?(.source)
         let item = AVPlayerItem(url: url)
         let player = AVPlayer(playerItem: item)
         observation = item.observe(\.status, options: [.initial, .new]) { [weak self] item, _ in
@@ -100,6 +133,7 @@ final class MediaPreview: ObservableObject {
                         }
                     }
                     preparing = false
+                    onReadiness?(.player)
                     self.player = player
                     player.play()
                 } else if item.status == .failed {
@@ -147,6 +181,7 @@ final class MediaPreview: ObservableObject {
         player = nil
         if let service { release(lease, using: service) }
         lease = nil
+        onReadiness = nil
         preparing = false
         error = nil
     }
@@ -302,6 +337,7 @@ struct PreviewContent: View {
     var autoplayDelay: Duration? = nil
     var playbackSuspended = false
     @StateObject private var playback = MediaPreview()
+    @State private var displayedVideo: ObjectIdentifier?
     @State private var poster: NSImage?
     @State private var layerPoster: NSImage?
     @State private var info: MediaInfo?
@@ -338,7 +374,11 @@ struct PreviewContent: View {
             ZStack {
                 RoundedRectangle(cornerRadius: 8).fill(asset.media ? Color.black : Color(nsColor: .controlBackgroundColor))
                 if let player = playback.player {
-                    PlayerSurface(player: player)
+                    PlayerSurface(player: player, onFirstFrame: asset.kind == "video" ? { displayedVideo = ObjectIdentifier($0) } : nil)
+                    // 播放器就绪时可能还没有视频帧，先留住封面，避免切换时闪黑。
+                    if asset.kind == "video", displayedVideo != ObjectIdentifier(player), let displayed = layerPoster ?? poster {
+                        Image(nsImage: displayed).resizable().scaledToFit().allowsHitTesting(false)
+                    }
                 } else {
                     if let animation, animationSequence != nil {
                         Image(nsImage: animation).resizable().scaledToFit()
@@ -536,6 +576,7 @@ struct PreviewContent: View {
             } == true ? pageIndex : 0
             idmlPageAsset = asset.ext == "idml" ? asset : nil
             playback.stop()
+            displayedVideo = nil
             resetMesh()
             resetMeshAnimation()
             resetDocumentPages()
@@ -571,6 +612,7 @@ struct PreviewContent: View {
         }
         .onDisappear {
             playback.stop()
+            displayedVideo = nil
             resetMesh()
             resetMeshAnimation()
             resetDocumentPages()
