@@ -61,19 +61,19 @@ jobs:
           name: MaterialCenter-windows-media
           path: .
       - run: python packaging/build_winui.py --require-media --portable-zip releases/native/winui-x64/MaterialCenter-Windows-x64-Portable.zip
-      - run: python packaging/smoke_winui.py --executable releases/native/winui-x64/MaterialCenter/MaterialCenter.WinUI.exe --recovery
-      - run: python packaging/smoke_winui.py --executable releases/native/winui-x64/MaterialCenter/MaterialCenter.WinUI.exe --stream --bundled-media
-      - run: python packaging/smoke_winui.py --executable releases/native/winui-x64/MaterialCenter/MaterialCenter.WinUI.exe
-      - run: python packaging/smoke_winui.py --executable releases/native/winui-x64/MaterialCenter/MaterialCenter.WinUI.exe --large
-      - run: python packaging/smoke_winui.py --executable releases/native/winui-x64/MaterialCenter/MaterialCenter.WinUI.exe --grid-cache
-      - run: python packaging/smoke_winui.py --executable releases/native/winui-x64/MaterialCenter/MaterialCenter.WinUI.exe --web-parity
-      - run: python packaging/smoke_winui.py --executable releases/native/winui-x64/MaterialCenter/MaterialCenter.WinUI.exe --layout
+      - run: python packaging/smoke_winui.py --executable releases/native/winui-x64/MaterialCenter/MaterialCenter.WinUI.exe --recovery --bundled-media
       - uses: actions/upload-artifact@v4
         with:
           name: MaterialCenter-native-winui-x64
           path: releases/native/winui-x64/MaterialCenter-Windows-x64-Portable.zip
           compression-level: 0
           if-no-files-found: error
+      - run: python packaging/smoke_winui.py --executable releases/native/winui-x64/MaterialCenter/MaterialCenter.WinUI.exe --stream --bundled-media
+      - run: python packaging/smoke_winui.py --executable releases/native/winui-x64/MaterialCenter/MaterialCenter.WinUI.exe
+      - run: python packaging/smoke_winui.py --executable releases/native/winui-x64/MaterialCenter/MaterialCenter.WinUI.exe --large
+      - run: python packaging/smoke_winui.py --executable releases/native/winui-x64/MaterialCenter/MaterialCenter.WinUI.exe --grid-cache
+      - run: python packaging/smoke_winui.py --executable releases/native/winui-x64/MaterialCenter/MaterialCenter.WinUI.exe --web-parity
+      - run: python packaging/smoke_winui.py --executable releases/native/winui-x64/MaterialCenter/MaterialCenter.WinUI.exe --layout
   macos:
     name: desktop (macos-26, mac-swiftui-arm64)
     runs-on: macos-26
