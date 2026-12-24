@@ -489,6 +489,13 @@ final class LibraryModel: ObservableObject {
         origin == viewID && loadedRoute == route && route.mode != "trash" && (0..<total).contains(index)
     }
 
+    func previewNeighbors(around index: Int, in snapshot: UUID) -> Range<Int> {
+        guard canPreview(at: index, in: snapshot) else { return 0..<0 }
+        let count = min(total, 7)
+        let start = min(max(0, index - count / 2), total - count)
+        return start..<(start + count)
+    }
+
     func previewAsset(at index: Int, in origin: UUID) async -> Asset? {
         guard canPreview(at: index, in: origin), !Task.isCancelled else { return nil }
         if let asset = asset(at: index) { return asset }

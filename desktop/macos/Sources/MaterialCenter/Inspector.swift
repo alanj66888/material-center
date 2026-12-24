@@ -42,7 +42,10 @@ final class MediaPreview: ObservableObject {
                 if let localPreview {
                     source = MediaPath(path: localPreview, lease: nil, mode: "file", offsetMS: nil)
                 } else {
-                    source = try await connection.call("source", asset.identity.merging(["readable": !offline]) { _, value in value })
+                    // 音视频选源走独立线程，避免等待批量缩略图和工程预览。
+                    source = try await connection.call("source", asset.identity.merging([
+                        "readable": !offline, "media_only": asset.media,
+                    ]) { _, value in value })
                 }
                 guard token == generation, !Task.isCancelled else {
                     release(source.lease, using: connection)

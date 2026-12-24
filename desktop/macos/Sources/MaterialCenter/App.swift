@@ -167,6 +167,9 @@ struct WorkspaceView: View {
                 Text(current.asset.name).font(.title3)
                 PreviewContent(asset: current.asset, model: model, autoplayDelay: current.autoplayDelay)
                     .id(current.asset.id)
+                if matchingScope, let index = current.index, model.canPreview(at: index, in: current.view) {
+                    QuickPreviewStrip(model: model, index: index, snapshot: current.view, select: chooseQuickPreview)
+                }
                 HStack {
                     Button("上一项", systemImage: "chevron.left") { moveQuickPreview(-1) }
                         .keyboardShortcut(.leftArrow, modifiers: [])
@@ -208,8 +211,12 @@ struct WorkspaceView: View {
 
     private func moveQuickPreview(_ offset: Int) {
         guard let current = quickPreview, let position = quickTarget ?? current.index else { return }
-        let target = position + offset
-        guard model.canPreview(at: target, in: current.view) else { return }
+        chooseQuickPreview(position + offset)
+    }
+
+    private func chooseQuickPreview(_ target: Int) {
+        guard let current = quickPreview, target != (quickTarget ?? current.index),
+              model.canPreview(at: target, in: current.view) else { return }
         if let asset = model.asset(at: target) {
             quickTarget = nil
             showQuickPreview(asset, at: target, from: current)

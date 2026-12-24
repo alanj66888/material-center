@@ -169,6 +169,11 @@ extension LibraryModel {
         }
         select(assets: [selected], folder: nil)
         let origin = viewID
+        guard previewNeighbors(around: 0, in: origin) == 0..<7,
+              previewNeighbors(around: Self.pageSize - 1, in: origin) == 156..<163,
+              previewNeighbors(around: total - 1, in: origin) == 317..<324 else {
+            throw LibraryError(message: "预览缩略图的范围跨页或触及边界时不正确。")
+        }
 
         async let next = previewAsset(at: boundary, in: origin)
         async let following = previewAsset(at: boundary + 1, in: origin)
@@ -209,11 +214,11 @@ extension LibraryModel {
         search("排片-001")
         let stale = await previewAsset(at: 0, in: origin)
         let wrongScope = await previewPosition(of: firstMatch, previous: boundary, in: refreshed, route: scope)
-        guard stale == nil, wrongScope == nil else {
+        guard stale == nil, wrongScope == nil, previewNeighbors(around: 0, in: refreshed).isEmpty else {
             throw LibraryError(message: "旧视图的预览请求返回了素材。")
         }
         try await until { !self.searchPending && self.total == 1 }
-        return ["快速预览双向跨页、并发读取同一页且保留网格选中项",
+        return ["附近素材条保持索引顺序，跨页且覆盖目录边界", "快速预览双向跨页、并发读取同一页且保留网格选中项",
                 "标签和排序更新后重新定位预览素材", "快速预览拒绝越界和已切换视图的请求"]
     }
 
