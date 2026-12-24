@@ -62,7 +62,9 @@ class Bridge:
         self.directory = directory
         self.catalog_lock = threading.Lock()
         self.root_lock = threading.Lock()
-        self.folder_order_revision = None
+        self.directory_rows = None
+        self.directory_revision = 0
+        self.root_names = ()
         self.root_order = {}
         self.ordered_directories = []
         self.cancelled = threading.Event()
@@ -242,29 +244,32 @@ class Bridge:
             with self.catalog_lock:
                 result = service.backend.catalog_snapshot(service.http.trash_snapshots)
                 browse_revision = result["browse_revisions"]["items"]
-                if browse_revision != self.folder_order_revision:
 
-                    def sort(rows, name):
-                        return sort_folders(
-                            rows, "name-asc", name, lambda row: row["count"]
-                        )
+                def sort(rows, name):
+                    return sort_folders(rows, "name-asc", name, lambda row: row["count"])
 
+                root_names = tuple((row["id"], row["path"]) for row in result["roots"])
+                if root_names != self.root_names:
                     self.root_order = {
                         row["id"]: order
                         for order, row in enumerate(
                             sort(result["roots"], lambda row: Path(row["path"]).name)
                         )
                     }
+                    self.root_names = root_names
+                directories = result["directories"]
+                if directories is not self.directory_rows and directories != self.directory_rows:
                     self.ordered_directories = [
                         {**row, "name_order": order}
                         for order, row in enumerate(
                             sort(
-                                result["directories"],
+                                directories,
                                 lambda row: row["folder"].rsplit("/", 1)[-1],
                             )
                         )
                     ]
-                    self.folder_order_revision = browse_revision
+                    self.directory_revision += 1
+                self.directory_rows = directories
                 with self.root_lock:
                     self.availability.update(result["roots"])
                     self.availability.poll()
@@ -276,8 +281,12 @@ class Bridge:
                         }
                         for root in result["roots"]
                     ]
-                # 状态轮询仍检查离线、缓存和版本，只在需要重建视图时传输目录树。
-                if parameters.get("include_directories", True):
+                # 标签和评分会更新素材版本，不必反复排序或传输相同的目录树。
+                known_revision = parameters.get("known_directory_revision")
+                result["directory_revision"] = self.directory_revision
+                if parameters.get("include_directories", True) and (
+                    type(known_revision) is not int or known_revision != self.directory_revision
+                ):
                     result["directories"] = self.ordered_directories
                 else:
                     result.pop("directories")

@@ -15,6 +15,39 @@ from catalog_index import CatalogReader
 from media_colors import poster_colors, save_colors
 
 
+def test_catalog_sends_the_directory_tree_only_when_its_contents_change(tmp_path):
+    source = tmp_path / "素材库"
+    folder = source / "场景"
+    folder.mkdir(parents=True)
+    (folder / "样片.txt").write_text("素材", encoding="utf-8")
+    bridge = Bridge(tmp_path / "索引", workspace_name="swiftui")
+    try:
+        bridge.dispatch("grid-cache-config", {"enabled": False})
+        backend = bridge.service.backend
+        backend.scan(source)
+        initial = bridge.dispatch("catalog", {})
+        revision = initial["directory_revision"]
+        query = {"known_directory_revision": revision}
+        root = initial["roots"][0]["id"]
+        row = bridge.dispatch("items", {"root": str(root), "recursive": "1"})["files"][0]
+
+        bridge.dispatch("action", {"action": "tags", "ids": [row["id"]], "tags": ["已整理"]})
+        metadata = bridge.dispatch("catalog", query)
+        assert metadata["directory_revision"] == revision
+        assert metadata["browse_revisions"]["items"] != initial["browse_revisions"]["items"]
+        assert {"tag": "已整理", "count": 1} in metadata["tags"]
+        assert "directories" not in metadata
+
+        (folder / "另一条.txt").write_text("素材", encoding="utf-8")
+        backend.scan(source)
+        modified = bridge.dispatch("catalog", query)
+        assert modified["directory_revision"] > revision
+        assert next(item for item in modified["directories"] if item["folder"] == "场景")["count"] == 2
+        assert "directories" not in bridge.dispatch("catalog", {"include_directories": False})
+    finally:
+        bridge.close()
+
+
 def test_grid_builder_prewarms_engineering_movie_without_clicking_it(tmp_path, monkeypatch):
     monkeypatch.setattr(server, "DATA", tmp_path / "index")
     server.initialize()

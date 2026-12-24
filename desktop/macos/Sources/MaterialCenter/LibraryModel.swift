@@ -79,10 +79,11 @@ final class LibraryModel: ObservableObject {
         let connection = try LibraryService(dataDirectory: dataDirectory)
         service = connection
         do {
-            let workspace: WorkspaceState = try await connection.call("workspace")
+            let workspaceLoad = Task<WorkspaceState, Error> { try await connection.call("workspace") }
+            defer { workspaceLoad.cancel() }
             let snapshot: Catalog = try await connection.call("catalog")
+            let workspace = try await workspaceLoad.value
             catalog = snapshot
-            rebuildBranches(snapshot)
             preferences = workspace.preferences ?? Preferences()
             if workspace.preferences == nil {
                 preferences.endpoint = workspace.organizerEndpoint ?? ""
@@ -113,8 +114,14 @@ final class LibraryModel: ObservableObject {
                 active = tab.id
             }
             remember(route)
-            let _: Acknowledgement = try await connection.call("grid-cache-config", ["enabled": preferences.backgroundThumbnails])
+            let thumbnailsEnabled = preferences.backgroundThumbnails
+            let cacheConfiguration = Task<Acknowledgement, Error> {
+                try await connection.call("grid-cache-config", ["enabled": thumbnailsEnabled])
+            }
+            defer { cacheConfiguration.cancel() }
             await reload(route, startAt: first, selection: activeTab?.selectedIDs ?? [])
+            if let catalog { rebuildBranches(catalog) }
+            _ = try await cacheConfiguration.value
         } catch {
             connection.stop()
             service = nil
@@ -179,12 +186,16 @@ final class LibraryModel: ObservableObject {
         refreshSequence += 1
         let request = refreshSequence
         do {
-            let latest: Catalog = try await service.call("catalog")
-            guard !Task.isCancelled, request == refreshSequence else { return }
+            let query = catalog?.directoryRevision.map { ["known_directory_revision": $0] } ?? [:]
+            var latest: Catalog = try await service.call("catalog", query)
+            guard !Task.isCancelled, request == refreshSequence, force || !busy else { return }
+            if let cached = catalog?.directoryRevision, let incoming = latest.directoryRevision, incoming < cached { return }
+            let directoriesChanged = catalog?.directoryRevision != latest.directoryRevision
+            if latest.directoryEntries == nil { latest.directoryEntries = catalog?.directoryEntries }
             let trashChanged = catalog?.trashRevision != latest.trashRevision
             let changed = assetRevision != latest.browseRevisions[route.revisionKey] ||
                 catalog?.roots.map(\.available) != latest.roots.map(\.available)
-            if force || changed || (route.mode == "trash" && trashChanged) {
+            if force || directoriesChanged || changed || (route.mode == "trash" && trashChanged) {
                 guard force || Date().timeIntervalSince(lastScroll) > 0.35 else { return }
                 catalog = latest
                 rebuildBranches(latest)
@@ -198,10 +209,12 @@ final class LibraryModel: ObservableObject {
     }
 
     private func rebuildBranches(_ snapshot: Catalog) {
-        let revision = snapshot.browseRevisions["items"]
+        let revision = snapshot.directoryRevision.map(String.init) ?? snapshot.browseRevisions["items"]
         guard structureRevision != revision else { return }
         structureRevision = revision
-        for (id, records) in Dictionary(grouping: snapshot.directories.filter { $0.folder != "." }, by: \.root) {
+        let known = Set(snapshot.roots.map(\.id))
+        let folders = snapshot.directories.filter { $0.folder != "." && known.contains($0.root) }
+        branches = Dictionary(grouping: folders, by: \.root).compactMapValues { records in
             let byParent = Dictionary(grouping: records, by: \.parent)
             func children(_ parent: String) -> [FolderBranch]? {
                 guard let folders = byParent[parent] else { return nil }
@@ -209,10 +222,8 @@ final class LibraryModel: ObservableObject {
                     FolderBranch(folder: $0, children: children($0.folder))
                 }
             }
-            branches[id] = children("")
+            return children("")
         }
-        let known = Set(snapshot.roots.map(\.id))
-        branches = branches.filter { known.contains($0.key) }
     }
 
     func navigate(_ next: Route, at position: Int = 0, selection: [Int] = []) {

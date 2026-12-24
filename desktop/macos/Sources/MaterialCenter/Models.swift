@@ -37,7 +37,8 @@ struct FolderBranch: Identifiable {
 
 struct Catalog: Decodable {
     let roots: [Library]
-    let directories: [CatalogFolder]
+    var directoryEntries: [CatalogFolder]?
+    let directoryRevision: Int?
     let tags: [CatalogTag]
     let total: Int
     let favorites: Int
@@ -45,8 +46,10 @@ struct Catalog: Decodable {
     let browseRevisions: [String: String]
     let trashCount: Int?
     let trashRevision: Int?
+    var directories: [CatalogFolder] { directoryEntries ?? [] }
     enum CodingKeys: String, CodingKey {
-        case roots, directories, tags, total, favorites
+        case roots, tags, total, favorites
+        case directoryEntries = "directories", directoryRevision = "directory_revision"
         case kindCounts = "kind_counts", browseRevisions = "browse_revisions"
         case trashCount = "trash_count", trashRevision = "trash_revision"
     }

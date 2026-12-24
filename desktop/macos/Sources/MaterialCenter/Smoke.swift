@@ -41,9 +41,14 @@ extension LibraryModel {
             guard let path = poster.path, FileManager.default.fileExists(atPath: path) else {
                 throw LibraryError(message: "未生成缩略图。")
             }
+            let directoryRevision = catalog?.directoryRevision
             await edit("tags", assets: [item], values: ["tags": ["测试标签"]])
             await edit("rating", assets: [item], values: ["rating": 4])
             try await until { self.selection?.tags?.contains("测试标签") == true && self.selection?.rating == 4 }
+            guard let directoryRevision, catalog?.directoryRevision == directoryRevision,
+                  branches[root.id]?.contains(where: { $0.folder.folder == folder.folder }) == true else {
+                throw LibraryError(message: "标签或评分更新后丢失了目录树。")
+            }
             checks.append("生成缓存缩略图并保存共享标签和评分")
             var scoped = route
             scoped.filters.rating = "4+"
