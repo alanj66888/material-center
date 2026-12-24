@@ -141,7 +141,7 @@ final class HoverImageView: NSImageView {
 final class AssetTile: NSCollectionViewItem {
     static let reuse = NSUserInterfaceItemIdentifier("MaterialCenter.Asset")
     private let poster = HoverImageView()
-    private let title = NSTextField(labelWithString: "")
+    private let nameLabel = NSTextField(labelWithString: "")
     private let detail = NSTextField(labelWithString: "")
     private var request: Task<Void, Never>?
     private var hover: Task<Void, Never>?
@@ -159,14 +159,14 @@ final class AssetTile: NSCollectionViewItem {
         poster.wantsLayer = true
         poster.layer?.cornerRadius = 6
         poster.layer?.masksToBounds = true
-        title.lineBreakMode = .byTruncatingMiddle
-        title.maximumNumberOfLines = 1
-        title.font = .systemFont(ofSize: NSFont.smallSystemFontSize, weight: .medium)
+        nameLabel.lineBreakMode = .byTruncatingMiddle
+        nameLabel.maximumNumberOfLines = 1
+        nameLabel.font = .systemFont(ofSize: NSFont.smallSystemFontSize, weight: .medium)
         detail.lineBreakMode = .byTruncatingTail
         detail.maximumNumberOfLines = 1
         detail.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
         detail.textColor = .secondaryLabelColor
-        for child in [poster, title, detail] {
+        for child in [poster, nameLabel, detail] {
             child.translatesAutoresizingMaskIntoConstraints = false
             view.addSubview(child)
         }
@@ -174,12 +174,12 @@ final class AssetTile: NSCollectionViewItem {
             poster.topAnchor.constraint(equalTo: view.topAnchor, constant: 5),
             poster.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 5),
             poster.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -5),
-            title.topAnchor.constraint(equalTo: poster.bottomAnchor, constant: 5),
-            title.leadingAnchor.constraint(equalTo: poster.leadingAnchor),
-            title.trailingAnchor.constraint(equalTo: poster.trailingAnchor),
-            detail.topAnchor.constraint(equalTo: title.bottomAnchor, constant: 2),
-            detail.leadingAnchor.constraint(equalTo: title.leadingAnchor),
-            detail.trailingAnchor.constraint(equalTo: title.trailingAnchor),
+            nameLabel.topAnchor.constraint(equalTo: poster.bottomAnchor, constant: 5),
+            nameLabel.leadingAnchor.constraint(equalTo: poster.leadingAnchor),
+            nameLabel.trailingAnchor.constraint(equalTo: poster.trailingAnchor),
+            detail.topAnchor.constraint(equalTo: nameLabel.bottomAnchor, constant: 2),
+            detail.leadingAnchor.constraint(equalTo: nameLabel.leadingAnchor),
+            detail.trailingAnchor.constraint(equalTo: nameLabel.trailingAnchor),
             detail.bottomAnchor.constraint(equalTo: view.bottomAnchor, constant: -5),
         ])
         updateAppearance()
@@ -201,10 +201,10 @@ final class AssetTile: NSCollectionViewItem {
     func display(key: String, name: String, summary: String, symbol: String,
                  load: (@MainActor () async -> NSImage?)? = nil) {
         _ = view
-        guard representedKey != key || title.stringValue != name || detail.stringValue != summary else { return }
+        guard representedKey != key || nameLabel.stringValue != name || detail.stringValue != summary else { return }
         request?.cancel()
         representedKey = key
-        title.stringValue = name
+        nameLabel.stringValue = name
         detail.stringValue = summary
         hover?.cancel()
         hover = nil
@@ -230,7 +230,7 @@ final class AssetTile: NSCollectionViewItem {
             let key = representedKey
             hoverPosition = position
             hover?.cancel()
-            hover = Task {
+            hover = Task { [weak self] in
                 do {
                     if initial {
                         let _: Acknowledgement = try await service.call("hover_focus", ["ids": [asset.id]])
@@ -241,8 +241,9 @@ final class AssetTile: NSCollectionViewItem {
                     let image = await Task.detached(priority: .utility) {
                         CGImageSourceCreateWithURL(url as CFURL, nil).flatMap { CGImageSourceCreateImageAtIndex($0, 0, nil) }
                     }.value
-                    guard !Task.isCancelled, representedKey == key, hoverPosition == position else { return }
-                    if let image { poster.image = NSImage(cgImage: image, size: .zero) }
+                    guard !Task.isCancelled, let self, self.representedKey == key,
+                          self.hoverPosition == position else { return }
+                    if let image { self.poster.image = NSImage(cgImage: image, size: .zero) }
                 } catch { return }
             }
         }
@@ -505,8 +506,8 @@ struct AssetGrid: NSViewRepresentable {
             let rating = NSMenu()
             for score in 0...5 {
                 add(rating, score == 0 ? "清除评分" : String(repeating: "★", count: score)) { [weak self] in
-                    guard let self else { return }
-                    Task { await parent.model.edit("rating", assets: batch, values: ["rating": score]) }
+                    guard let model = self?.parent.model else { return }
+                    Task { await model.edit("rating", assets: batch, values: ["rating": score]) }
                 }
             }
             let ratingItem = NSMenuItem(title: "评分", action: nil, keyEquivalent: "")
