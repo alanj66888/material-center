@@ -66,7 +66,7 @@ class Bridge:
         self.directory_revision = 0
         self.root_names = ()
         self.root_order = {}
-        self.ordered_directories = []
+        self.ordered_directories = None
         self.cancelled = threading.Event()
         if workspace_name == "swiftui":
             from desktop.native_source_watch import SourceMonitor
@@ -259,15 +259,7 @@ class Bridge:
                     self.root_names = root_names
                 directories = result["directories"]
                 if directories is not self.directory_rows and directories != self.directory_rows:
-                    self.ordered_directories = [
-                        {**row, "name_order": order}
-                        for order, row in enumerate(
-                            sort(
-                                directories,
-                                lambda row: row["folder"].rsplit("/", 1)[-1],
-                            )
-                        )
-                    ]
+                    self.ordered_directories = None
                     self.directory_revision += 1
                 self.directory_rows = directories
                 with self.root_lock:
@@ -287,6 +279,12 @@ class Bridge:
                 if parameters.get("include_directories", True) and (
                     type(known_revision) is not int or known_revision != self.directory_revision
                 ):
+                    # 首屏只请求摘要时，不提前对全库目录排序。
+                    if self.ordered_directories is None:
+                        self.ordered_directories = [
+                            {**row, "name_order": order}
+                            for order, row in enumerate(sort(directories, lambda row: row["folder"].rsplit("/", 1)[-1]))
+                        ]
                     result["directories"] = self.ordered_directories
                 else:
                     result.pop("directories")
@@ -830,7 +828,8 @@ class Bridge:
         referenced = {relative: version for row in linked_assets for key in (
             "fbx_texture_watch", "gltf_resource_watch", "idml_resource_watch",
         ) for relative, version in row.get(key, {}).items()}
-        changed = self.source_monitor.probe(self.service.backend, scope, self.ordered_directories, rows,
+        directories = self.ordered_directories if self.ordered_directories is not None else (self.directory_rows or ())
+        changed = self.source_monitor.probe(self.service.backend, scope, directories, rows,
                                             self.cancelled, linked_textures=referenced)
         if not changed or self.cancelled.is_set():
             return {}

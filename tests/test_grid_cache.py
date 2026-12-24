@@ -25,6 +25,9 @@ def test_catalog_sends_the_directory_tree_only_when_its_contents_change(tmp_path
         bridge.dispatch("grid-cache-config", {"enabled": False})
         backend = bridge.service.backend
         backend.scan(source)
+        summary = bridge.dispatch("catalog", {"include_directories": False})
+        assert summary["total"] == 1 and "directories" not in summary
+        assert bridge.ordered_directories is None
         initial = bridge.dispatch("catalog", {})
         revision = initial["directory_revision"]
         query = {"known_directory_revision": revision}

@@ -81,7 +81,8 @@ final class LibraryModel: ObservableObject {
         do {
             let workspaceLoad = Task<WorkspaceState, Error> { try await connection.call("workspace") }
             defer { workspaceLoad.cancel() }
-            let snapshot: Catalog = try await connection.call("catalog")
+            // 先用摘要恢复视图，素材页到达后再读取目录树。
+            let snapshot: Catalog = try await connection.call("catalog", ["include_directories": false])
             let workspace = try await workspaceLoad.value
             catalog = snapshot
             preferences = workspace.preferences ?? Preferences()
@@ -97,8 +98,8 @@ final class LibraryModel: ObservableObject {
             smart = workspace.smart ?? []
             tagDrafts = workspace.tagDrafts ?? [:]
             let legacyLibrary = snapshot.roots.first { $0.path == (workspace.lastLibrary ?? workspace.scope?.source) }
-            lastRoot = workspace.lastRoot ?? legacyLibrary?.id ?? snapshot.roots.first?.id
             let known = Set(snapshot.roots.map(\.id))
+            lastRoot = workspace.lastRoot.flatMap { known.contains($0) ? $0 : nil } ?? legacyLibrary?.id ?? snapshot.roots.first?.id
             if preferences.restoreWorkspace {
                 tabs = (workspace.tabs ?? []).filter { $0.route.root.map(known.contains) ?? false }
             }
@@ -120,8 +121,8 @@ final class LibraryModel: ObservableObject {
             }
             defer { cacheConfiguration.cancel() }
             await reload(route, startAt: first, selection: activeTab?.selectedIDs ?? [])
-            if let catalog { rebuildBranches(catalog) }
             _ = try await cacheConfiguration.value
+            await refresh()
         } catch {
             connection.stop()
             service = nil
@@ -186,15 +187,19 @@ final class LibraryModel: ObservableObject {
         refreshSequence += 1
         let request = refreshSequence
         do {
-            let query = catalog?.directoryRevision.map { ["known_directory_revision": $0] } ?? [:]
+            let knownDirectories = catalog?.directoryEntries != nil ? catalog?.directoryRevision : nil
+            let query = knownDirectories.map { ["known_directory_revision": $0] } ?? [:]
             var latest: Catalog = try await service.call("catalog", query)
             guard !Task.isCancelled, request == refreshSequence, force || !busy else { return }
             if let cached = catalog?.directoryRevision, let incoming = latest.directoryRevision, incoming < cached { return }
             let directoriesChanged = catalog?.directoryRevision != latest.directoryRevision
+            let installingDirectories = catalog?.directoryEntries == nil && latest.directoryEntries != nil
             if latest.directoryEntries == nil { latest.directoryEntries = catalog?.directoryEntries }
             let trashChanged = catalog?.trashRevision != latest.trashRevision
+            let availableRoots = latest.roots.filter { $0.available != false }.map(\.id)
+            let previousRoots = catalog?.roots.filter { $0.available != false }.map(\.id)
             let changed = assetRevision != latest.browseRevisions[route.revisionKey] ||
-                catalog?.roots.map(\.available) != latest.roots.map(\.available)
+                previousRoots != availableRoots
             if force || directoriesChanged || changed || (route.mode == "trash" && trashChanged) {
                 guard force || Date().timeIntervalSince(lastScroll) > 0.35 else { return }
                 catalog = latest
@@ -202,6 +207,10 @@ final class LibraryModel: ObservableObject {
                 await reload(route, startAt: first)
             } else {
                 catalog = latest
+                if installingDirectories {
+                    rebuildBranches(latest)
+                    if loadedRoute == route { folders = visibleFolders(in: latest, route: route) }
+                }
             }
         } catch {
             if !Task.isCancelled, request == refreshSequence { status = error.localizedDescription }
@@ -448,12 +457,8 @@ final class LibraryModel: ObservableObject {
                 restored = try await service.call("selection", ["query": target.query(snapshot), "ids": Array(remaining.prefix(5000))])
                 guard !Task.isCancelled, route == target else { return }
             }
-            guard catalog?.browseRevisions[target.revisionKey] == snapshot.browseRevisions[target.revisionKey] else { return }
-            folders = target.mode == "folder" && (!target.hasSearch || target.currentSearchScope == .view)
-                ? sortedFolders(snapshot.directories.filter {
-                $0.root == target.root && $0.folder != "." && $0.parent == target.folder &&
-                (!target.hasSearch || $0.name.localizedCaseInsensitiveContains(target.searchText))
-            }) : []
+            guard let catalog, catalog.browseRevisions[target.revisionKey] == snapshot.browseRevisions[target.revisionKey] else { return }
+            folders = visibleFolders(in: catalog, route: target)
             pages = [page.offset: page.files]
             loadedOrder = [page.offset]
             for pending in inFlight.values { pending.cancel() }
@@ -477,6 +482,14 @@ final class LibraryModel: ObservableObject {
         } catch {
             if route == target && !Task.isCancelled { status = error.localizedDescription }
         }
+    }
+
+    private func visibleFolders(in snapshot: Catalog, route: Route) -> [CatalogFolder] {
+        guard route.mode == "folder", !route.hasSearch || route.currentSearchScope == .view else { return [] }
+        return sortedFolders(snapshot.directories.filter { folder in
+            folder.root == route.root && folder.folder != "." && folder.parent == route.folder &&
+                (!route.hasSearch || folder.name.localizedCaseInsensitiveContains(route.searchText))
+        })
     }
 
     private func sortedFolders(_ entries: [CatalogFolder]) -> [CatalogFolder] {

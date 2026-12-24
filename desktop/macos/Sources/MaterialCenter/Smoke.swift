@@ -69,6 +69,9 @@ extension LibraryModel {
             timings = try await checkQuickPreviewPlayback(playbackSample.path, using: connection)
             checks.append("原生播放器显示首帧，快速换片只播放最终素材，关闭后停止播放")
             checks.append("后台准备时保持暂停，切换后直接复用已准备的原生播放器")
+            let restored = try await checkWorkspaceRestart(options.directory, using: connection)
+            timings.merge(restored) { _, later in later }
+            checks.append("重启恢复已选素材，补齐目录树时不重读素材页")
         } catch {
             failure = error.localizedDescription
         }
@@ -320,6 +323,30 @@ extension LibraryModel {
             throw LibraryError(message: "关闭快速预览后视频仍在播放。")
         }
         return ["\(label)选源": sourceReady, "\(label)播放器就绪": playerReady, "\(label)首帧就绪": firstFrame]
+    }
+
+    private func checkWorkspaceRestart(_ directory: URL, using connection: LibraryService) async throws -> [String: Double] {
+        guard let asset = asset(at: 1) else { throw LibraryError(message: "缺少可恢复的选中项。") }
+        let expectedRoute = route
+        select(assets: [asset], folder: nil)
+        await save()
+        connection.stop()
+
+        let reopened = LibraryModel()
+        let started = DispatchTime.now().uptimeNanoseconds
+        func elapsed() -> Double { Double(DispatchTime.now().uptimeNanoseconds - started) / 1_000_000 }
+        var pages: [Double] = []
+        let subscription = reopened.$viewID.dropFirst().sink { _ in pages.append(elapsed()) }
+        defer {
+            subscription.cancel()
+            reopened.service?.stop()
+        }
+        try await reopened.start(dataDirectory: directory)
+        guard pages.count == 1, let firstPage = pages.first, reopened.route == expectedRoute,
+              reopened.selection?.id == asset.id, reopened.catalog?.directoryEntries != nil else {
+            throw LibraryError(message: "工作区没有恢复原选中项，或目录补齐时重复载入了素材。")
+        }
+        return ["重启恢复素材页": firstPage, "重启恢复目录树": elapsed()]
     }
 
     private func until(_ ready: () -> Bool) async throws {
