@@ -61,6 +61,7 @@ jobs:
           name: MaterialCenter-windows-media
           path: .
       - run: python packaging/build_winui.py --require-media
+      - run: python packaging/smoke_winui.py --executable releases/native/winui-x64/MaterialCenter/MaterialCenter.WinUI.exe --recovery
       - run: python packaging/smoke_winui.py --executable releases/native/winui-x64/MaterialCenter/MaterialCenter.WinUI.exe --stream --bundled-media
       - run: python packaging/smoke_winui.py --executable releases/native/winui-x64/MaterialCenter/MaterialCenter.WinUI.exe
       - run: python packaging/smoke_winui.py --executable releases/native/winui-x64/MaterialCenter/MaterialCenter.WinUI.exe --large

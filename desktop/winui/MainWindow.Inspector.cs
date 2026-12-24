@@ -24,7 +24,7 @@ public sealed partial class MainWindow
     private PremiereTimeline InspectorPremiere => inspectorSequence ??= InsertInspectorTimeline(new PremiereTimeline());
     private MediaPlayer? player => inspectorPlayback?.Player;
     private PlaybackSource? inspectorSource => inspectorPlayback?.Source;
-    private Func<string, Task>? simulatePlaybackFailure;
+    private Func<string, int?, Task>? simulatePlaybackFailure;
     private int selectionCycle;
     private bool inspectorOffline, inspectorCompatible, inspectorAudition;
     private ContentDialog? renameAssetDialog;

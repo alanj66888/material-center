@@ -560,7 +560,7 @@ public sealed partial class MainWindow
         await UntilAsync(() => player?.PlaybackSession.Position.TotalSeconds > 5.2, "原片已在中段播放");
         var prior = player;
         var resume = player.PlaybackSession.Position.TotalSeconds;
-        await simulatePlaybackFailure!("隔离测试中模拟系统在中途报告解码失败");
+        await simulatePlaybackFailure!("隔离测试中模拟系统在中途报告解码失败", null);
         await UntilAsync(() => player != prior && inspectorCompatible && PlayerElement?.Visibility == Visibility.Visible, "播放器回退就绪", 30000);
         Check(inspectorSource?.Mode is "stream-encode" or "file" &&
             playbackSmokeErrors.All(error => !error.StartsWith("stream-copy", StringComparison.Ordinal)),
@@ -580,6 +580,21 @@ public sealed partial class MainWindow
         player.Play();
         await UntilAsync(() => inspectorSource?.Mode == "stream-encode" &&
             player?.PlaybackSession.Position.TotalSeconds > 0.2, "10 位 4:2:2 样片走解码兼容路径并实际播放");
+
+        const int noAudioOutput = unchecked((int)0xC00D4E84);
+        var lease = inspectorSource!.Lease;
+        Check(lease != null, "模拟音频设备中断前已持有预览流");
+        await simulatePlaybackFailure!("", noAudioOutput);
+        Check(inspectorPlayback == null && Notice.Message.Contains("音频输出不可用", StringComparison.Ordinal) &&
+            playbackSmokeErrors.Last().Contains("0xC00D4E84", StringComparison.Ordinal),
+            "音频设备不可用时停止回退，提示设备错误并记录系统诊断码");
+        var release = Stopwatch.StartNew();
+        while ((await service!.CallAsync("stream-status", new { lease }))["active"]?.GetValue<bool>() == true)
+        {
+            if (release.ElapsedMilliseconds > 1500) throw new TimeoutException("设备故障后仍持有旧预览流");
+            await Task.Delay(40);
+        }
+        Check(true, "设备故障关闭播放器并释放旧预览流");
     }
 
     private async Task RunHevcStartSmokeAsync()

@@ -210,10 +210,10 @@ internal sealed class PreviewPlayback(LibraryService service, MediaAsset asset, 
             await ChangeSourceAsync(source, bookmark, SeekOrigin(target), invalid: false);
     }
 
-    internal Task SimulateFailureAsync(string detail)
+    internal Task SimulateFailureAsync(string detail, int? errorCode = null)
     {
         if (Source is not { } source) return Task.CompletedTask;
-        return RecoverAsync(source, revision, detail);
+        return RecoverAsync(source, revision, detail, errorCode);
     }
 
     private bool Current(int attempt) => !closed && revision == attempt;
@@ -266,7 +266,12 @@ internal sealed class PreviewPlayback(LibraryService service, MediaAsset asset, 
                 });
             };
             current.MediaFailed += (_, args) =>
-                dispatcher.TryEnqueue(async () => await RecoverAsync(source, attempt, args.ErrorMessage));
+            {
+                var detail = args.ErrorMessage;
+                var code = args.ExtendedErrorCode?.HResult;
+                var category = args.Error.ToString();
+                dispatcher.TryEnqueue(async () => await RecoverAsync(source, attempt, detail, code, category));
+            };
             current.PlaybackSession.PlaybackStateChanged += (session, _) =>
             {
                 if (session.PlaybackState == MediaPlaybackState.Playing)
@@ -277,7 +282,7 @@ internal sealed class PreviewPlayback(LibraryService service, MediaAsset asset, 
             media = null;
         }
         catch (OperationCanceledException) when (request.IsCancellationRequested) { }
-        catch (Exception error) { await RecoverAsync(source, attempt, error.Message); }
+        catch (Exception error) { await RecoverAsync(source, attempt, error.Message, error.HResult); }
         finally
         {
             if (ReferenceEquals(mediaOpening, request)) mediaOpening = null;
@@ -322,16 +327,25 @@ internal sealed class PreviewPlayback(LibraryService service, MediaAsset asset, 
             if (playing ?? quick) current.Play();
             else if (playing == false) current.Pause();
         }
-        catch (Exception error) { await RecoverAsync(source, attempt, error.Message); }
+        catch (Exception error) { await RecoverAsync(source, attempt, error.Message, error.HResult); }
     }
 
-    private async Task RecoverAsync(PlaybackSource source, int attempt, string detail)
+    private async Task RecoverAsync(PlaybackSource source, int attempt, string detail, int? errorCode = null,
+        string? category = null)
     {
         if (!Current(attempt)) return;
         MeasureStartup($"{source.Mode} · 解码报错前等待", loadStarted);
-        DecoderFailed?.Invoke(source.Mode, detail);
+        // Media Foundation 与 WASAPI 的音频设备或音频服务错误无法通过换编码修复。
+        var audioOutputUnavailable = unchecked((uint)(errorCode ?? 0)) is
+            >= 0xC00D4E84 and <= 0xC00D4E87 or 0x88890004 or 0x88890010;
+        if (audioOutputUnavailable) detail = "Windows 音频输出不可用，请检查当前输出设备和音频服务。";
+        else if (string.IsNullOrWhiteSpace(detail)) detail = "Windows 播放器无法打开这项素材。";
+
+        var diagnostic = errorCode is { } code ? $"0x{code:X8} · {detail}" : detail;
+        if (!string.IsNullOrWhiteSpace(category)) diagnostic = $"{category} · {diagnostic}";
+        DecoderFailed?.Invoke(source.Mode, diagnostic);
         // 预读失败时等真正打开才决定是否降级，避免为经过的素材生成整片副本。
-        if (warming || !source.CanFallback)
+        if (audioOutputUnavailable || warming || !source.CanFallback)
         {
             Failed?.Invoke(detail);
             return;
