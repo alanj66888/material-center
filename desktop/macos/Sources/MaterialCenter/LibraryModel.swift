@@ -42,7 +42,8 @@ final class LibraryModel: ObservableObject {
     private var lastScroll = Date.distantPast
     private var visibleAssetIDs: [Int] = []
     private var focusedAssetIDs: [Int] = []
-    private var focusTask: Task<Void, Never>?
+    private var focusRevision = 0
+    private var focusTask: Task<Bool, Never>?
     private var attemptedReconnect: Set<Int> = []
     private var tagDrafts: [String: TagDraft] = [:]
 
@@ -471,7 +472,7 @@ final class LibraryModel: ObservableObject {
             selected = carried.compactMap { onPage[$0] ?? restored[String($0)] }
             highlightedFolder = nil
             viewID = UUID()
-            focusedAssetIDs = []
+            clearThumbnailFocus()
             status = ""
             let focusRoot = (query["root"] as? String).flatMap(Int.init)
             let focus: [String: Any] = ["root": focusRoot.map { $0 as Any } ?? NSNull(), "folder": query["folder"] ?? ""]
@@ -550,7 +551,7 @@ final class LibraryModel: ObservableObject {
     }
 
     func visible(first: Int, last: Int) {
-        guard first >= 0 && first < total else { return }
+        guard first >= 0 && first < total, loadedRoute == route else { return }
         if self.first != first {
             self.first = first
             lastScroll = Date()
@@ -564,15 +565,42 @@ final class LibraryModel: ObservableObject {
             loadPage(index * Self.pageSize)
         }
         let near = (max(0, first - 32)...min(total - 1, last + 32)).compactMap { asset(at: $0)?.id }
-        if near != focusedAssetIDs, let service {
-            focusedAssetIDs = near
-            focusTask?.cancel()
-            focusTask = Task {
-                try? await Task.sleep(for: .milliseconds(25))
-                guard !Task.isCancelled else { return }
-                let _: Acknowledgement? = try? await service.call("thumbnail-focus", ["ids": near])
-            }
+        updateThumbnailFocus(Array(near.prefix(500)))
+    }
+
+    func clearThumbnailFocus() {
+        visibleAssetIDs = []
+        updateThumbnailFocus([])
+    }
+
+    private func updateThumbnailFocus(_ ids: [Int]) {
+        guard focusedAssetIDs != ids, let service else { return }
+        focusedAssetIDs = ids
+        focusRevision += 1
+        focusTask?.cancel()
+        let origin = viewID
+        focusTask = Task {
+            guard !Task.isCancelled else { return false }
+            let acknowledged: Acknowledgement? = try? await service.call("thumbnail-focus", ["ids": ids])
+            guard !Task.isCancelled, viewID == origin else { return false }
+            if acknowledged == nil { focusedAssetIDs = [] }
+            return acknowledged != nil
         }
+    }
+
+    func awaitThumbnailFocus(_ id: Int, in origin: UUID) async -> Bool {
+        // 等待网格上报可见范围，避免新缩略图被服务误判为过期请求。
+        let clock = ContinuousClock()
+        let deadline = clock.now + .milliseconds(350)
+        while !Task.isCancelled, viewID == origin, loadedRoute == route, clock.now < deadline {
+            let revision = focusRevision
+            if focusedAssetIDs.contains(id), let pending = focusTask, await pending.value,
+               !Task.isCancelled, viewID == origin, loadedRoute == route, focusRevision == revision {
+                return true
+            }
+            try? await Task.sleep(for: .milliseconds(12))
+        }
+        return false
     }
 
     @discardableResult

@@ -32,11 +32,18 @@ extension LibraryModel {
             try await until { self.total == 3 && self.folders.count == 1 }
             checks.append("SwiftUI 应用启动后索引已有文件夹")
             guard let root = currentLibrary, let folder = folders.first else { throw LibraryError(message: "缺少目录。") }
+            let rootView = viewID
             openFolder(root: root.id, folder: folder.folder)
             try await until { self.total == 2 && self.asset(at: 0) != nil }
             checks.append("AppKit 素材网格进入子目录")
             guard let item = asset(at: 0) else { throw LibraryError(message: "没有素材。") }
             select(assets: [item], folder: nil)
+            visible(first: 0, last: 1)
+            guard !(await awaitThumbnailFocus(item.id, in: rootView)),
+                  await awaitThumbnailFocus(item.id, in: viewID) else {
+                throw LibraryError(message: "网格缩略图未收到当前目录的可见范围。")
+            }
+            checks.append("网格缩略图只使用当前目录的可见范围")
             let poster: MediaPath = try await connection.call("poster", item.identity.merging(["grid": true]) { _, new in new })
             guard let path = poster.path, FileManager.default.fileExists(atPath: path) else {
                 throw LibraryError(message: "未生成缩略图。")
