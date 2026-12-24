@@ -6,6 +6,7 @@ final class LibraryModel: ObservableObject {
     static let pageSize = 160
     @Published private(set) var catalog: Catalog?
     @Published private(set) var branches: [Int: [FolderBranch]] = [:]
+    @Published private(set) var expandedFolders: [Int: Set<String>] = [:]
     @Published private(set) var tabs: [LibraryTab] = []
     @Published private(set) var active: UUID?
     @Published var pinned: [SavedView] = []
@@ -100,6 +101,7 @@ final class LibraryModel: ObservableObject {
             tagDrafts = workspace.tagDrafts ?? [:]
             let legacyLibrary = snapshot.roots.first { $0.path == (workspace.lastLibrary ?? workspace.scope?.source) }
             let known = Set(snapshot.roots.map(\.id))
+            expandedFolders = (workspace.expandedFolders ?? [:]).filter { known.contains($0.key) }
             lastRoot = workspace.lastRoot.flatMap { known.contains($0) ? $0 : nil } ?? legacyLibrary?.id ?? snapshot.roots.first?.id
             if preferences.restoreWorkspace {
                 tabs = (workspace.tabs ?? []).filter { $0.route.root.map(known.contains) ?? false }
@@ -115,6 +117,7 @@ final class LibraryModel: ObservableObject {
                 tabs = [tab]
                 active = tab.id
             }
+            if workspace.expandedFolders == nil { revealFolder(route) }
             remember(route)
             let thumbnailsEnabled = preferences.backgroundThumbnails
             let cacheConfiguration = Task<Acknowledgement, Error> {
@@ -236,9 +239,37 @@ final class LibraryModel: ObservableObject {
         }
     }
 
+    func isFolderExpanded(root: Int, folder: String) -> Bool {
+        expandedFolders[root]?.contains(folder) == true
+    }
+
+    func setFolderExpanded(_ expanded: Bool, root: Int, folder: String) {
+        guard expanded != isFolderExpanded(root: root, folder: folder) else { return }
+        var folders = expandedFolders[root] ?? []
+        if expanded { folders.insert(folder) }
+        else { folders.remove(folder) }
+        expandedFolders[root] = folders.isEmpty ? nil : folders
+        scheduleSave()
+    }
+
+    private func revealFolder(_ target: Route) {
+        guard target.mode == "folder", let root = target.root, !target.folder.isEmpty, target.folder != "." else { return }
+        // 展开进入目标所需的祖先，保留其它分支和目标子树的手动状态。
+        var expanded = expandedFolders[root] ?? []
+        let count = expanded.count
+        expanded.insert("")
+        var parent = ""
+        for component in target.folder.split(separator: "/").dropLast() {
+            parent = parent.isEmpty ? String(component) : "\(parent)/\(component)"
+            expanded.insert(parent)
+        }
+        if expanded.count != count { expandedFolders[root] = expanded }
+    }
+
     func navigate(_ next: Route, at position: Int = 0, selection: [Int] = []) {
         saveTabRoute()
         route = next
+        revealFolder(next)
         if let root = next.root {
             lastRoot = root
             if let tab = tabs.first(where: { $0.route.root == root }) {
@@ -303,6 +334,7 @@ final class LibraryModel: ObservableObject {
         active = id
         lastRoot = tab.route.root
         route = tab.route
+        revealFolder(tab.route)
         remember(tab.route)
         move(tab.route, startAt: tab.first, selection: tab.selectedIDs ?? [])
     }
@@ -335,6 +367,7 @@ final class LibraryModel: ObservableObject {
         saveTabRoute()
         historyIndex = target
         route = history[target]
+        revealFolder(route)
         active = tabs.first { $0.route.root == route.root }?.id
         move(route)
     }
@@ -801,7 +834,9 @@ final class LibraryModel: ObservableObject {
     func disconnect(_ library: Library) async {
         await perform("remove", ["id": library.id])
         if catalog?.roots.contains(where: { $0.id == library.id }) == false {
+            expandedFolders.removeValue(forKey: library.id)
             if let id = tabs.first(where: { $0.route.root == library.id })?.id { closeTab(id) }
+            scheduleSave()
         }
     }
 
@@ -831,7 +866,7 @@ final class LibraryModel: ObservableObject {
         guard let service else { return }
         saveTabRoute()
         let workspace = WorkspaceState(tabs: tabs, active: active, lastRoot: lastRoot, pinned: pinned, smart: smart,
-                                       preferences: preferences, tagDrafts: tagDrafts)
+                                       preferences: preferences, tagDrafts: tagDrafts, expandedFolders: expandedFolders)
         do {
             let object = try JSONSerialization.jsonObject(with: JSONEncoder().encode(workspace))
             let _: Acknowledgement = try await service.call("workspace", ["state": object])

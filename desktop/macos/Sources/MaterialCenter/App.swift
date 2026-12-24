@@ -458,13 +458,14 @@ struct WorkspaceView: View {
                             if folderMatches.libraries.contains(library.id) {
                                 sidebarRow(library.name, symbol: library.available == false ? "externaldrive.badge.exclamationmark" : "externaldrive",
                                            count: library.count,
-                                           active: model.route.root == library.id && model.route.folder.isEmpty) {
+                                           active: model.route.mode == "folder" && model.route.root == library.id && model.route.folder.isEmpty) {
                                     model.openFolder(root: library.id, folder: "")
                                 }
                             }
                             ForEach(folderMatches.folders[library.id] ?? []) { folder in
                                 sidebarRow(folder.name, symbol: "folder", count: folder.count,
-                                           active: model.route.root == folder.root && model.route.folder == folder.folder,
+                                           active: model.route.mode == "folder" && model.route.root == folder.root &&
+                                               model.route.folder == folder.folder,
                                            detail: folder.parent.isEmpty ? nil : folder.parent) {
                                     model.openFolder(root: folder.root, folder: folder.folder)
                                 }
@@ -493,17 +494,22 @@ struct WorkspaceView: View {
                 }
                 Section("已连接") {
                     ForEach(catalog.roots) { library in
-                        DisclosureGroup {
-                            OutlineGroup(model.branches[library.id] ?? [], children: \.children) { branch in
-                                let folder = branch.folder
-                                sidebarRow(folder.name, symbol: "folder", count: folder.count,
-                                           active: model.route.root == library.id && model.route.folder == folder.folder) {
-                                    model.openFolder(root: library.id, folder: folder.folder)
+                        DisclosureGroup(isExpanded: folderExpansion(root: library.id, folder: "")) {
+                            ForEach(model.branches[library.id] ?? []) { branch in
+                                SidebarDirectory(branch: branch, expansion: {
+                                    folderExpansion(root: $0.root, folder: $0.folder)
+                                }) { folder in
+                                    sidebarRow(folder.name, symbol: "folder", count: folder.count,
+                                               active: model.route.mode == "folder" && model.route.root == folder.root &&
+                                                   model.route.folder == folder.folder) {
+                                        model.openFolder(root: folder.root, folder: folder.folder)
+                                    }
                                 }
                             }
                         } label: {
                             sidebarRow(library.name, symbol: library.available == false ? "externaldrive.badge.exclamationmark" : "externaldrive",
-                                       count: library.count, active: model.route.root == library.id && model.route.folder.isEmpty) {
+                                       count: library.count, active: model.route.mode == "folder" &&
+                                           model.route.root == library.id && model.route.folder.isEmpty) {
                                 model.openFolder(root: library.id, folder: "")
                             }
                             .contextMenu {
@@ -528,6 +534,11 @@ struct WorkspaceView: View {
             }
         }
         .listStyle(.sidebar)
+    }
+
+    private func folderExpansion(root: Int, folder: String) -> Binding<Bool> {
+        Binding(get: { model.isFolderExpanded(root: root, folder: folder) },
+                set: { model.setFolderExpanded($0, root: root, folder: folder) })
     }
 
     private func sidebarRow(_ name: String, symbol: String, count: Int?, active: Bool,
@@ -823,6 +834,26 @@ struct WorkspaceView: View {
             }
         }
         return true
+    }
+}
+
+private struct SidebarDirectory<Row: View>: View {
+    let branch: FolderBranch
+    let expansion: (CatalogFolder) -> Binding<Bool>
+    let row: (CatalogFolder) -> Row
+
+    var body: some View {
+        if let children = branch.children {
+            DisclosureGroup(isExpanded: expansion(branch.folder)) {
+                ForEach(children) { child in
+                    SidebarDirectory(branch: child, expansion: expansion, row: row)
+                }
+            } label: {
+                row(branch.folder)
+            }
+        } else {
+            row(branch.folder)
+        }
     }
 }
 

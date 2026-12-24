@@ -42,6 +42,9 @@ extension LibraryModel {
             let rootView = viewID
             openFolder(root: root.id, folder: folder.folder)
             try await until { self.total == 2 && self.asset(at: 0) != nil }
+            guard isFolderExpanded(root: root.id, folder: "") else {
+                throw LibraryError(message: "进入子文件夹时侧栏未展开其素材库。")
+            }
             checks.append("AppKit 素材网格进入子目录")
             guard let item = asset(at: 0) else { throw LibraryError(message: "没有素材。") }
             select(assets: [item], folder: nil)
@@ -93,7 +96,7 @@ extension LibraryModel {
             checks.append("后台准备时保持暂停，切换后直接复用已准备的原生播放器")
             let restored = try await checkWorkspaceRestart(options.directory, using: connection)
             timings.merge(restored) { _, later in later }
-            checks.append("重启恢复已选素材，补齐目录树时不重读素材页")
+            checks.append("重启恢复已选素材和目录树展开状态，补齐目录树时不重读素材页")
         } catch {
             failure = error.localizedDescription
         }
@@ -349,8 +352,12 @@ extension LibraryModel {
 
     private func checkWorkspaceRestart(_ directory: URL, using connection: LibraryService) async throws -> [String: Double] {
         guard let asset = asset(at: 1) else { throw LibraryError(message: "缺少可恢复的选中项。") }
+        guard let anotherLibrary = catalog?.roots.first(where: { $0.id != route.root }) else {
+            throw LibraryError(message: "缺少用来验证展开状态的另一座素材库。")
+        }
         let expectedRoute = route
         select(assets: [asset], folder: nil)
+        setFolderExpanded(true, root: anotherLibrary.id, folder: "")
         await save()
         connection.stop()
 
@@ -367,6 +374,9 @@ extension LibraryModel {
         guard pages.count == 1, let firstPage = pages.first, reopened.route == expectedRoute,
               reopened.selection?.id == asset.id, reopened.catalog?.directoryEntries != nil else {
             throw LibraryError(message: "工作区没有恢复原选中项，或目录补齐时重复载入了素材。")
+        }
+        guard reopened.isFolderExpanded(root: anotherLibrary.id, folder: "") else {
+            throw LibraryError(message: "重启后未恢复其他素材库的目录展开状态。")
         }
         return ["重启恢复素材页": firstPage, "重启恢复目录树": elapsed()]
     }
