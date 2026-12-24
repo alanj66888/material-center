@@ -37,10 +37,10 @@ def playback_fixtures(sample):
         )
 
 
-def smoke(app):
-    executable = app.resolve() / "Contents/MacOS/MaterialCenter"
+def smoke(executable):
+    executable = executable.resolve()
     if not executable.is_file():
-        raise SystemExit(f"未找到 Mac 应用。{app}")
+        raise SystemExit(f"未找到 Mac 应用的可执行文件。{executable}")
     with tempfile.TemporaryDirectory(prefix="materialcenter-swiftui-") as temporary:
         folder = Path(temporary).resolve()
         samples = folder / "素材"
@@ -67,5 +67,8 @@ def smoke(app):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
-    parser.add_argument("--app", type=Path, default=ROOT / "releases/native/mac-swiftui-arm64/MaterialCenter.app")
-    smoke(parser.parse_args().app)
+    targets = parser.add_mutually_exclusive_group()
+    targets.add_argument("--app", type=Path, default=ROOT / "releases/native/mac-swiftui-arm64/MaterialCenter.app")
+    targets.add_argument("--executable", type=Path, help="直接验证用 Swift Package Manager 构建的程序")
+    options = parser.parse_args()
+    smoke(options.executable or options.app / "Contents/MacOS/MaterialCenter")
