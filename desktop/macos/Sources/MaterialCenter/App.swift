@@ -107,6 +107,7 @@ struct WorkspaceView: View {
         let asset: Asset
         let index: Int
         let view: UUID
+        var autoplayDelay: Duration = .zero
     }
 
     var body: some View {
@@ -125,7 +126,8 @@ struct WorkspaceView: View {
                 .navigationTitle(model.contents)
                 .toolbar { toolbar }
                 .inspector(isPresented: $showInspector) {
-                    Inspector(model: model).inspectorColumnWidth(min: 205, ideal: 285, max: max(285, width - 455))
+                    Inspector(model: model, playbackSuspended: quickPreview != nil)
+                        .inspectorColumnWidth(min: 205, ideal: 285, max: max(285, width - 455))
                 }
         }
         .onDrop(of: [.fileURL], isTargeted: $receivingFolders, perform: receiveFolders)
@@ -159,7 +161,8 @@ struct WorkspaceView: View {
         if let current = quickPreview {
             VStack(alignment: .leading, spacing: 12) {
                 Text(current.asset.name).font(.title3)
-                PreviewContent(asset: current.asset, model: model).id(current.asset.id)
+                PreviewContent(asset: current.asset, model: model, autoplayDelay: current.autoplayDelay)
+                    .id(current.asset.id)
                 HStack {
                     Button("上一项", systemImage: "chevron.left") { moveQuickPreview(-1) }
                         .keyboardShortcut(.leftArrow, modifiers: [])
@@ -177,7 +180,10 @@ struct WorkspaceView: View {
                 guard let target = quickTarget else { return }
                 let asset = await model.previewAsset(at: target, in: current.view)
                 guard !Task.isCancelled, quickPreview?.view == current.view, quickTarget == target else { return }
-                if let asset { quickPreview = QuickPreviewSelection(asset: asset, index: target, view: current.view) }
+                if let asset {
+                    quickPreview = QuickPreviewSelection(asset: asset, index: target, view: current.view,
+                                                         autoplayDelay: .milliseconds(40))
+                }
                 quickTarget = nil
             }
         }
@@ -189,7 +195,8 @@ struct WorkspaceView: View {
         guard model.canPreview(at: target, in: current.view) else { return }
         if let asset = model.asset(at: target) {
             quickTarget = nil
-            quickPreview = QuickPreviewSelection(asset: asset, index: target, view: current.view)
+            quickPreview = QuickPreviewSelection(asset: asset, index: target, view: current.view,
+                                                 autoplayDelay: .milliseconds(40))
         } else {
             quickTarget = target
         }

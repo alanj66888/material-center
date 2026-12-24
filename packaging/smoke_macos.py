@@ -27,6 +27,16 @@ def preview_fixtures(sample):
         (sample / f"排片-{position:03}.txt").write_text("预览素材样本", encoding="utf-8")
 
 
+def playback_fixtures(sample):
+    sample.mkdir(parents=True)
+    for name, color in (("镜头-01.mp4", "red"), ("镜头-02.mp4", "blue")):
+        subprocess.run(
+            ["ffmpeg", "-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", f"color={color}:s=160x90:r=24:d=3",
+             "-an", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-movflags", "+faststart", str(sample / name)],
+            check=True, timeout=20,
+        )
+
+
 def smoke(app):
     executable = app.resolve() / "Contents/MacOS/MaterialCenter"
     if not executable.is_file():
@@ -40,6 +50,7 @@ def smoke(app):
             Image.new("RGB", (300, 180), color).save(file)
         search_fixtures(folder / "搜索测试")
         preview_fixtures(folder / "预览翻页")
+        playback_fixtures(folder / "预览播放")
         report = folder / "result.json"
         subprocess.run(
             [str(executable), "--data-dir", str(folder / "index"), "--smoke-samples", str(samples),

@@ -27,7 +27,7 @@ final class MediaPreview: ObservableObject {
     private var generation = UUID()
 
     func play(_ asset: Asset, using connection: LibraryService, offline: Bool, startAt: Int? = nil,
-              localPreview: String? = nil) {
+              localPreview: String? = nil, startDelay: Duration = .zero) {
         stop()
         service = connection
         error = nil
@@ -35,6 +35,9 @@ final class MediaPreview: ObservableObject {
         preparing = true
         playback = Task {
             do {
+                // 快速换片时让已取消的素材在创建解码器或读取 NAS 之前退出。
+                if startDelay > .zero { try await Task.sleep(for: startDelay) }
+                guard token == generation, !Task.isCancelled else { return }
                 let source: MediaPath
                 if let localPreview {
                     source = MediaPath(path: localPreview, lease: nil, mode: "file", offsetMS: nil)
@@ -48,7 +51,7 @@ final class MediaPreview: ObservableObject {
                 prepare(source, asset: asset, using: connection, token: token,
                         canFallback: !offline && localPreview == nil, startAt: startAt)
             } catch {
-                guard token == generation else { return }
+                guard token == generation, !Task.isCancelled else { return }
                 self.error = error.localizedDescription
                 preparing = false
             }
@@ -153,6 +156,7 @@ final class MediaPreview: ObservableObject {
 
 struct Inspector: View {
     @ObservedObject var model: LibraryModel
+    var playbackSuspended = false
     @State private var tags = ""
     @State private var defaultTags = ""
     @State private var editingAsset: Int?
@@ -163,7 +167,8 @@ struct Inspector: View {
                 GeometryReader { geometry in
                     ScrollView {
                         PreviewContent(asset: asset, model: model,
-                                       surfaceHeight: max(52, geometry.size.height - 24))
+                                       surfaceHeight: max(52, geometry.size.height - 24),
+                                       playbackSuspended: playbackSuspended)
                             .padding(12)
                     }
                 }
@@ -291,6 +296,8 @@ struct PreviewContent: View {
     @ObservedObject var model: LibraryModel
     var startAt: Int? = nil
     var surfaceHeight: CGFloat? = nil
+    var autoplayDelay: Duration? = nil
+    var playbackSuspended = false
     @StateObject private var playback = MediaPreview()
     @State private var poster: NSImage?
     @State private var layerPoster: NSImage?
@@ -534,7 +541,10 @@ struct PreviewContent: View {
             layerPoster = nil
             info = nil
             guard let service = model.service else { return }
-            if startAt != nil, asset.media { playback.play(asset, using: service, offline: offline, startAt: startAt) }
+            let quickMedia = autoplayDelay != nil && asset.media && !offline
+            if asset.media && !playbackSuspended && (startAt != nil || quickMedia) {
+                playback.play(asset, using: service, offline: offline, startAt: startAt, startDelay: autoplayDelay ?? .zero)
+            }
             if keepPage > 0 {
                 let details: MediaInfo? = try? await service.call("metadata", asset.identity.merging(["readable": !offline]) { _, value in value })
                 guard !Task.isCancelled else { return }
@@ -544,13 +554,17 @@ struct PreviewContent: View {
                     return
                 }
             }
-            async let image = posters.asset(asset, service: service, offline: offline)
-            async let detail: MediaInfo? = try? service.call("metadata", asset.identity.merging(["readable": !offline]) { _, value in value })
+            // 快速切换时先显示本机封面，给播放器留出读取原素材的带宽。
+            async let image = posters.asset(asset, service: service, offline: offline || quickMedia)
+            async let detail = previewMetadata(using: service, delay: quickMedia ? autoplayDelay : nil)
             let resolved = await image
             guard !Task.isCancelled else { return }
             poster = resolved
             let metadata = await detail
             if !Task.isCancelled { info = metadata }
+        }
+        .onChange(of: playbackSuspended) { _, suspended in
+            if suspended { playback.stop() }
         }
         .onDisappear {
             playback.stop()
@@ -559,6 +573,12 @@ struct PreviewContent: View {
             resetDocumentPages()
             resetAnimation()
         }
+    }
+
+    private func previewMetadata(using service: LibraryService, delay: Duration?) async -> MediaInfo? {
+        if let delay { try? await Task.sleep(for: delay) }
+        guard !Task.isCancelled else { return nil }
+        return try? await service.call("metadata", asset.identity.merging(["readable": !offline]) { _, value in value })
     }
 
     private func toggleAnimation() {

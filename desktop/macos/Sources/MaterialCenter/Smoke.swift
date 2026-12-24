@@ -1,4 +1,5 @@
 import AppKit
+import AVKit
 import Foundation
 
 struct SmokeOptions {
@@ -57,6 +58,8 @@ extension LibraryModel {
                                                         second: sample.appendingPathComponent("样本乙").path, using: connection)
             let previewSample = options.folder.deletingLastPathComponent().appendingPathComponent("预览翻页")
             checks += try await checkQuickPreviewPaging(previewSample.path)
+            let playbackSample = options.folder.deletingLastPathComponent().appendingPathComponent("预览播放")
+            checks += try await checkQuickPreviewPlayback(playbackSample.path, using: connection)
         } catch {
             failure = error.localizedDescription
         }
@@ -186,6 +189,41 @@ extension LibraryModel {
         guard stale == nil else { throw LibraryError(message: "旧视图的预览请求返回了素材。") }
         try await until { !self.searchPending && self.total == 1 }
         return ["快速预览双向跨页、并发读取同一页且保留网格选中项", "快速预览拒绝越界和已切换视图的请求"]
+    }
+
+    func checkQuickPreviewPlayback(_ path: String, using connection: LibraryService) async throws -> [String] {
+        await scan(path: path)
+        guard let root = catalog?.roots.first(where: { $0.path == path }) else {
+            throw LibraryError(message: "预览播放测试库未连接。")
+        }
+        navigate(Route(root: root.id, mode: "folder", sort: "name", recursive: false))
+        try await until {
+            self.total == 2 && self.asset(at: 0)?.name == "镜头-01.mp4" && self.asset(at: 1)?.name == "镜头-02.mp4"
+        }
+        guard let first = asset(at: 0), let last = asset(at: 1) else {
+            throw LibraryError(message: "预览播放测试缺少视频。")
+        }
+
+        let superseded = MediaPreview()
+        let current = MediaPreview()
+        defer {
+            superseded.stop()
+            current.stop()
+        }
+        superseded.play(first, using: connection, offline: false, startDelay: .milliseconds(40))
+        superseded.stop()
+        current.play(last, using: connection, offline: false, startDelay: .milliseconds(40))
+        try await until { current.error != nil || (current.player?.currentTime().seconds ?? 0) > 0 }
+        guard let player = current.player, player.rate > 0,
+              (player.currentItem?.asset as? AVURLAsset)?.url.lastPathComponent == last.name,
+              superseded.player == nil, superseded.error == nil else {
+            throw LibraryError(message: current.error ?? "快速换片未播放最后选定的视频。")
+        }
+        current.stop()
+        guard player.rate == 0, current.player == nil, !current.preparing else {
+            throw LibraryError(message: "关闭快速预览后视频仍在播放。")
+        }
+        return ["快速换片后自动播放最终视频，关闭时立即停止旧播放器"]
     }
 
     private func until(_ ready: () -> Bool) async throws {
