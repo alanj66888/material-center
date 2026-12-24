@@ -1752,7 +1752,8 @@ public sealed partial class MainWindow
             {
                 route = savedRoute, library_tabs = libraryTabRoutes.ToArray(),
                 expanded = expanded.ToArray(), list = ListModeButton.IsChecked == true,
-                theme = RootGrid.RequestedTheme.ToString(), panel_widths = new { sidebar = sidebarWidth, inspector = inspectorWidth },
+                theme = RootGrid.RequestedTheme.ToString(),
+                panel_widths = new { sidebar = sidebarWidth, inspector = inspectorWidth, priority = paneWidthPriority },
                 thumbnail_size = thumbnailSize, card_information = new Dictionary<string, bool>(cardFields), folder_sort = folderSort,
                 directory_ratio = directoryRatio, preview_height = preferredPreviewHeight, app_icon = appIcon,
                 last_library = lastLibrary, pinned_folders = folderPins.ToArray(), smart_folders = smartFolders.ToArray(),

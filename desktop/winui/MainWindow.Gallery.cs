@@ -60,6 +60,7 @@ public sealed partial class MainWindow
     private const double MinimumSidebarWidth = 154, MinimumInspectorWidth = 214, MinimumGalleryWidth = 264;
     private const double MinimumSidebarSectionHeight = 68;
     private double sidebarWidth = DefaultSidebarWidth, inspectorWidth = DefaultInspectorWidth, thumbnailSize = 196;
+    private string? paneWidthPriority;
     private double directoryRatio = DefaultDirectoryRatio;
     private double dividerStart, dividerExtent;
     private uint? dividerPointer;
@@ -92,6 +93,8 @@ public sealed partial class MainWindow
                 sidebarWidth = left;
             if (widths["inspector"] is JsonValue inspector && inspector.TryGetValue<double>(out var right) && double.IsFinite(right) && right > 0)
                 inspectorWidth = right;
+            if (widths["priority"] is JsonValue priority && priority.TryGetValue<string>(out var pane) && pane is "sidebar" or "inspector")
+                paneWidthPriority = pane;
         }
         if (workspace["card_information"] is JsonObject fields)
             foreach (var (key, _, _) in CardFields)
@@ -159,10 +162,17 @@ public sealed partial class MainWindow
         var extra = Math.Max(0, budget - leftMinimum - rightMinimum);
         var left = Math.Min(extra, Math.Max(0, sidebarWidth - leftMinimum));
         var right = Math.Min(extra, Math.Max(0, inspectorWidth - rightMinimum));
-        var scale = left + right > extra ? extra / (left + right) : 1;
-        // 窗口缩小时暂时收窄两栏。重新放大时按用户保存的宽度恢复。
-        BodyGrid.ColumnDefinitions[0].Width = new(leftMinimum + left * scale);
-        BodyGrid.ColumnDefinitions[4].Width = new(rightMinimum + right * scale);
+        // 空间不足时优先满足最后调整的分栏，对侧空出来后恢复保存的宽度。
+        if (paneWidthPriority == "sidebar") right = Math.Min(right, extra - left);
+        else if (paneWidthPriority == "inspector") left = Math.Min(left, extra - right);
+        else if (left + right > extra)
+        {
+            var scale = extra / (left + right);
+            left *= scale;
+            right *= scale;
+        }
+        BodyGrid.ColumnDefinitions[0].Width = new(leftMinimum + left);
+        BodyGrid.ColumnDefinitions[4].Width = new(rightMinimum + right);
     }
 
     private void OnDividerPressed(object sender, PointerRoutedEventArgs args)
@@ -265,8 +275,16 @@ public sealed partial class MainWindow
         else
         {
             layoutAnchor ??= CaptureLayoutAnchor();
-            if (ReferenceEquals(divider, SidebarDivider)) sidebarWidth = DefaultSidebarWidth;
-            if (ReferenceEquals(divider, InspectorDivider)) inspectorWidth = DefaultInspectorWidth;
+            if (ReferenceEquals(divider, SidebarDivider))
+            {
+                sidebarWidth = DefaultSidebarWidth;
+                paneWidthPriority = "sidebar";
+            }
+            if (ReferenceEquals(divider, InspectorDivider))
+            {
+                inspectorWidth = DefaultInspectorWidth;
+                paneWidthPriority = "inspector";
+            }
             ApplyPaneWidths();
         }
         RestoreLayoutAnchor();
@@ -277,20 +295,12 @@ public sealed partial class MainWindow
     {
         var (budget, leftMinimum, rightMinimum) = PaneWidthLimits();
         var minimum = sidebar ? leftMinimum : rightMinimum;
-        var otherWidth = BodyGrid.ColumnDefinitions[sidebar ? 4 : 0].Width.Value;
-        var target = Math.Clamp(width, minimum, Math.Max(minimum, budget - otherWidth));
+        var otherMinimum = sidebar ? rightMinimum : leftMinimum;
+        var target = Math.Clamp(width, minimum, Math.Max(minimum, budget - otherMinimum));
         if (Math.Abs(target - BodyGrid.ColumnDefinitions[sidebar ? 0 : 4].Width.Value) < 0.5) return;
-        // 只移动被拖动的分隔线，对侧保留当前显示的宽度。
-        if (sidebar)
-        {
-            sidebarWidth = target;
-            if (inspectorWidth + target > budget) inspectorWidth = otherWidth;
-        }
-        else
-        {
-            inspectorWidth = target;
-            if (sidebarWidth + target > budget) sidebarWidth = otherWidth;
-        }
+        if (sidebar) sidebarWidth = target;
+        else inspectorWidth = target;
+        paneWidthPriority = sidebar ? "sidebar" : "inspector";
         ApplyPaneWidths();
     }
 

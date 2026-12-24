@@ -3575,6 +3575,29 @@ public sealed partial class MainWindow
         AppWindow.Resize(size);
         await UntilAsync(() => Math.Abs(RootGrid.ActualWidth * scale - size.Width) <= 24 &&
             DirectFolders.TryGetElement(0) is Button { ActualWidth: > 0 } && gallery.VerticalOffset < 1, "恢复截图宽度和顶部位置");
+
+        var (budget, leftMinimum, rightMinimum) = PaneWidthLimits();
+        var preferredInspector = inspectorWidth;
+        ChangePaneWidth(true, budget);
+        await UntilAsync(() => Math.Abs(BodyGrid.ColumnDefinitions[0].ActualWidth - (budget - rightMinimum)) <= 1 &&
+            Math.Abs(BodyGrid.ColumnDefinitions[4].ActualWidth - rightMinimum) <= 1 &&
+            BodyGrid.ColumnDefinitions[2].ActualWidth >= MinimumGalleryWidth - 1, "左栏可借用右栏余量，素材区保持可用");
+        Check(inspectorWidth == preferredInspector && paneWidthPriority == "sidebar", "拖宽文件树保留原来的预览栏宽度偏好");
+        await PersistAsync();
+        var workspace = await service!.CallAsync("workspace");
+        Check(workspace["panel_widths"]?["priority"]?.GetValue<string>() == "sidebar" &&
+            workspace["panel_widths"]?["inspector"]?.GetValue<double>() == preferredInspector, "工作区保存分栏宽度和调整优先顺序");
+        ResetDivider(SidebarDivider);
+        await UntilAsync(() => Math.Abs(BodyGrid.ColumnDefinitions[4].ActualWidth - preferredInspector) <= 1,
+            "文件树复位后预览栏恢复原来的宽度");
+
+        var preferredSidebar = sidebarWidth;
+        ChangePaneWidth(false, budget);
+        await UntilAsync(() => Math.Abs(BodyGrid.ColumnDefinitions[4].ActualWidth - (budget - leftMinimum)) <= 1 &&
+            Math.Abs(BodyGrid.ColumnDefinitions[0].ActualWidth - leftMinimum) <= 1 &&
+            BodyGrid.ColumnDefinitions[2].ActualWidth >= MinimumGalleryWidth - 1, "右栏可借用左栏余量，素材区保持可用");
+        Check(sidebarWidth == preferredSidebar && paneWidthPriority == "inspector", "拖宽预览栏保留原来的文件树宽度偏好");
+        ResetDivider(InspectorDivider);
     }
 
     private async Task RunInspectorLayoutSmokeAsync()
