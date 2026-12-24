@@ -64,12 +64,11 @@ class NativeInformationTest(unittest.TestCase):
         self.assertEqual(len(broker.active), 2)
         broker.focus([], rows[-1])
         released.set()
+        expected = {information_key(row) for row in (*rows[:2], rows[-1])}
         deadline = time.monotonic() + 3
-        while (
-            information_key(rows[-1]) not in broker.cache
-            and time.monotonic() < deadline
-        ):
-            handler, *args = callbacks.get(timeout=3)
+        # 被切换掉的两项也保留读取结果，但回调可能晚于新选中的素材。
+        while not expected.issubset(broker.cache):
+            handler, *args = callbacks.get(timeout=max(0, deadline - time.monotonic()))
             handler(*args)
         self.assertEqual(calls, {1: 1, 2: 1, 9: 1})
         self.assertEqual(updated, [information_key(rows[-1])])
