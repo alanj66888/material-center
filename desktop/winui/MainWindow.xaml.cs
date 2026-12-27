@@ -59,6 +59,13 @@ public sealed partial class MainWindow : Window
         WindowSizing.Resize(this, new Windows.Graphics.SizeInt32(1360, 880));
         ExtendsContentIntoTitleBar = true;
         SetTitleBar(TitleBar);
+        if (AppWindowTitleBar.IsCustomizationSupported())
+        {
+            void MatchCaptionTheme() => AppWindow.TitleBar.PreferredTheme = RootGrid.ActualTheme == ElementTheme.Dark
+                ? TitleBarTheme.Dark : TitleBarTheme.Light;
+            MatchCaptionTheme();
+            RootGrid.ActualThemeChanged += (_, _) => MatchCaptionTheme();
+        }
         App.RecordStartupStage("window_chrome_ready");
         InitializeGalleryControls();
         InitializeSelectionControls();
@@ -782,6 +789,23 @@ public sealed partial class MainWindow : Window
         if (list) ClearHover();
     }
     private void OnBrowserNavigationSizeChanged(object sender, SizeChangedEventArgs args) => UpdateViewToolsVisibility();
+
+    private void OnBrowserHeadingSizeChanged(object sender, SizeChangedEventArgs args)
+    {
+        var compact = args.NewSize.Width < 486;
+        Grid.SetColumnSpan(BrowserTitleStack, compact ? 2 : 1);
+        Grid.SetRow(BrowserFilters, compact ? 1 : 0);
+        Grid.SetColumn(BrowserFilters, compact ? 0 : 1);
+        Grid.SetColumnSpan(BrowserFilters, compact ? 2 : 1);
+        BrowserFilters.Margin = compact ? new Thickness(0, 8, 0, 0) : new Thickness(0);
+        BrowserFilters.Width = compact ? double.NaN : 312;
+        BrowserFilters.HorizontalAlignment = compact ? HorizontalAlignment.Stretch : HorizontalAlignment.Right;
+        // 窄栏保留两个下拉框的完整标签，含子文件夹使用带文字提示的图标按钮。
+        if (args.NewSize.Width < 305 && RecursiveButton.Content is string)
+            RecursiveButton.Content = new FontIcon { Glyph = "\uE8B7", FontSize = 15 };
+        else if (args.NewSize.Width >= 305 && RecursiveButton.Content is FontIcon)
+            RecursiveButton.Content = "含子文件夹";
+    }
 
     private void UpdateViewToolsVisibility()
     {
