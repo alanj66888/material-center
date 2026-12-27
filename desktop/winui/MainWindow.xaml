@@ -200,7 +200,7 @@
     <DropDownButton x:Name="LayoutMenuButton" Content="布局" Padding="8,5" Background="Transparent" BorderThickness="0"
                     CornerRadius="10" IsEnabled="False" AutomationProperties.Name="布局工作区"
                     ToolTipService.ToolTip="自定义、保存或切换布局工作区">
-     <DropDownButton.Flyout><MenuFlyout Opening="OnLayoutMenuOpening" Placement="BottomEdgeAlignedRight"/></DropDownButton.Flyout>
+     <DropDownButton.Flyout><MenuFlyout Opening="OnLayoutMenuOpening"/></DropDownButton.Flyout>
     </DropDownButton>
     <Button x:Name="SettingsButton" Style="{StaticResource IconButton}" Click="ShowSettings"
             AutomationProperties.Name="设置" ToolTipService.ToolTip="设置">
