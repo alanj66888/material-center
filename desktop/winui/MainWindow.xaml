@@ -7,30 +7,49 @@
    <ResourceDictionary>
    <ResourceDictionary.ThemeDictionaries>
     <ResourceDictionary x:Key="Light">
-     <SolidColorBrush x:Key="WorkspaceCanvasBrush" Color="#FFFCFDFE"/>
-     <SolidColorBrush x:Key="WorkspaceInspectorBrush" Color="#F0F1F5F9"/>
-     <SolidColorBrush x:Key="WorkspaceTileBrush" Color="#FFEAEFF4"/>
-     <SolidColorBrush x:Key="WorkspaceEdgeBrush" Color="#FFE0E5EB"/>
+     <SolidColorBrush x:Key="WorkspaceCanvasBrush" Color="#FFFCFBFD"/>
+     <SolidColorBrush x:Key="WorkspaceInspectorBrush" Color="#FFF6F5F8"/>
+     <SolidColorBrush x:Key="WorkspaceTileBrush" Color="#FFF0EFF3"/>
+     <SolidColorBrush x:Key="WorkspaceFolderBrush" Color="#FFECEBF5"/>
+     <SolidColorBrush x:Key="WorkspaceAccentBrush" Color="#FF5655AD"/>
+     <SolidColorBrush x:Key="WorkspaceEdgeBrush" Color="#FFE3E0E8"/>
+     <SolidColorBrush x:Key="GridViewItemBackgroundSelected" Color="#FFE8E6F7"/>
+     <SolidColorBrush x:Key="GridViewItemBackgroundSelectedPointerOver" Color="#FFE2DFF6"/>
+     <SolidColorBrush x:Key="GridViewItemBackgroundSelectedPressed" Color="#FFDAD7F3"/>
     </ResourceDictionary>
     <ResourceDictionary x:Key="Dark">
-     <SolidColorBrush x:Key="WorkspaceCanvasBrush" Color="#FF191D24"/>
-     <SolidColorBrush x:Key="WorkspaceInspectorBrush" Color="#F021252E"/>
-     <SolidColorBrush x:Key="WorkspaceTileBrush" Color="#FF262D37"/>
-     <SolidColorBrush x:Key="WorkspaceEdgeBrush" Color="#FF353C48"/>
+     <SolidColorBrush x:Key="WorkspaceCanvasBrush" Color="#FF1D1D22"/>
+     <SolidColorBrush x:Key="WorkspaceInspectorBrush" Color="#FF25252B"/>
+     <SolidColorBrush x:Key="WorkspaceTileBrush" Color="#FF2A2A31"/>
+     <SolidColorBrush x:Key="WorkspaceFolderBrush" Color="#FF2B293A"/>
+     <SolidColorBrush x:Key="WorkspaceAccentBrush" Color="#FFBAB4FF"/>
+     <SolidColorBrush x:Key="WorkspaceEdgeBrush" Color="#FF36363F"/>
+     <SolidColorBrush x:Key="GridViewItemBackgroundSelected" Color="#FF34314E"/>
+     <SolidColorBrush x:Key="GridViewItemBackgroundSelectedPointerOver" Color="#FF3D3860"/>
+     <SolidColorBrush x:Key="GridViewItemBackgroundSelectedPressed" Color="#FF443F6E"/>
     </ResourceDictionary>
     <ResourceDictionary x:Key="HighContrast">
      <SolidColorBrush x:Key="WorkspaceCanvasBrush" Color="{ThemeResource SystemColorWindowColor}"/>
      <SolidColorBrush x:Key="WorkspaceInspectorBrush" Color="{ThemeResource SystemColorWindowColor}"/>
      <SolidColorBrush x:Key="WorkspaceTileBrush" Color="{ThemeResource SystemColorWindowColor}"/>
+     <SolidColorBrush x:Key="WorkspaceFolderBrush" Color="{ThemeResource SystemColorWindowColor}"/>
+     <SolidColorBrush x:Key="WorkspaceAccentBrush" Color="{ThemeResource SystemColorWindowTextColor}"/>
      <SolidColorBrush x:Key="WorkspaceEdgeBrush" Color="{ThemeResource SystemColorWindowTextColor}"/>
     </ResourceDictionary>
    </ResourceDictionary.ThemeDictionaries>
+   <CornerRadius x:Key="GridViewItemCornerRadius">12</CornerRadius>
    <Style x:Key="IconButton" TargetType="Button"><Setter Property="Width" Value="36"/><Setter Property="Height" Value="36"/><Setter Property="Padding" Value="0"/><Setter Property="Background" Value="Transparent"/><Setter Property="BorderThickness" Value="0"/></Style>
    <Style x:Key="SecondaryText" TargetType="TextBlock"><Setter Property="Foreground" Value="{ThemeResource TextFillColorSecondaryBrush}"/><Setter Property="FontSize" Value="12"/></Style>
    <Style x:Key="SectionText" TargetType="TextBlock">
     <Setter Property="Foreground" Value="{ThemeResource TextFillColorSecondaryBrush}"/>
     <Setter Property="FontSize" Value="12"/>
     <Setter Property="FontWeight" Value="SemiBold"/>
+   </Style>
+   <Style x:Key="QuietButton" TargetType="Button">
+    <Setter Property="Background" Value="Transparent"/>
+    <Setter Property="BorderThickness" Value="0"/>
+    <Setter Property="CornerRadius" Value="8"/>
+    <Setter Property="Padding" Value="8,5"/>
    </Style>
    <DataTemplate x:Key="InspectorPlayerTemplate">
     <MediaPlayerElement Stretch="Uniform" AreTransportControlsEnabled="True" Visibility="Collapsed" AutoPlay="False">
@@ -51,9 +70,8 @@
     <Setter Property="Template">
      <Setter.Value>
       <ControlTemplate TargetType="Button">
-       <Border x:Name="FavoriteSurface" CornerRadius="4" Padding="{TemplateBinding Padding}"
-               Background="{ThemeResource ControlFillColorDefaultBrush}"
-               BorderBrush="{ThemeResource ControlStrokeColorDefaultBrush}" BorderThickness="1">
+       <Border x:Name="FavoriteSurface" CornerRadius="7" Padding="{TemplateBinding Padding}"
+               Background="{ThemeResource WorkspaceTileBrush}">
         <VisualStateManager.VisualStateGroups>
          <VisualStateGroup x:Name="CommonStates">
           <VisualState x:Name="Normal"/>
@@ -96,18 +114,18 @@
    </Style>
    <DataTemplate x:Key="AssetCard" x:DataType="local:MediaAsset">
     <Grid Background="Transparent" CanDrag="True" DragStarting="OnAssetDragStarting" RowDefinitions="Auto,*" Padding="4,3,4,4" RowSpacing="4">
-     <Border Background="{ThemeResource WorkspaceTileBrush}" CornerRadius="8" Tag="{x:Bind}"
+     <Border Background="{ThemeResource WorkspaceTileBrush}" CornerRadius="10" Tag="{x:Bind}"
              PointerMoved="OnCoverPointerMoved" PointerExited="OnCoverPointerExited">
       <local:SquareThumbnailGrid>
        <FontIcon Glyph="{x:Bind Glyph, Mode=OneWay}" FontSize="32" Foreground="{ThemeResource TextFillColorTertiaryBrush}"/>
        <Rectangle IsHitTestVisible="False">
         <Rectangle.Fill><ImageBrush ImageSource="{x:Bind CardPoster, Mode=OneWay}" Stretch="Uniform"/></Rectangle.Fill>
        </Rectangle>
-       <Border Visibility="{x:Bind CardFormatVisibility, Mode=OneWay}" Background="#DF242A34"
-               HorizontalAlignment="Left" VerticalAlignment="Top" Margin="6" Padding="5,2" CornerRadius="4" IsHitTestVisible="False">
+       <Border Visibility="{x:Bind CardFormatVisibility, Mode=OneWay}" Background="#BD262533"
+               HorizontalAlignment="Left" VerticalAlignment="Top" Margin="8" Padding="6,2" CornerRadius="5" IsHitTestVisible="False">
         <TextBlock Text="{x:Bind TypeLabel, Mode=OneWay}" Foreground="White" FontSize="10" MaxWidth="65" TextTrimming="CharacterEllipsis"/>
        </Border>
-       <Button HorizontalAlignment="Right" VerticalAlignment="Top" Margin="4" Padding="3" MinWidth="28" MinHeight="28"
+       <Button HorizontalAlignment="Right" VerticalAlignment="Top" Margin="6" Padding="3" MinWidth="26" MinHeight="26"
                Style="{StaticResource CardFavoriteButton}"
                Visibility="{x:Bind CardFavoriteVisibility, Mode=OneWay}" Tag="{x:Bind}" Click="ToggleCardFavorite"
                AutomationProperties.Name="切换收藏" ToolTipService.ToolTip="切换收藏">
@@ -119,7 +137,7 @@
        </Border>
       </local:SquareThumbnailGrid>
      </Border>
-     <StackPanel Grid.Row="1" Spacing="2" Margin="3,0">
+     <StackPanel Grid.Row="1" Spacing="2" Margin="6,1,6,0">
       <TextBlock Text="{x:Bind CardName, Mode=OneWay}" Visibility="{x:Bind CardNameVisibility, Mode=OneWay}"
                  TextTrimming="CharacterEllipsis" TextAlignment="Center" FontSize="13" FontWeight="Medium" ToolTipService.ToolTip="{x:Bind Name, Mode=OneWay}"/>
       <TextBlock x:Name="AssetTagsLine" x:Load="{x:Bind ShowsCardContext, Mode=OneWay}" Text="{x:Bind CardContext, Mode=OneWay}"
@@ -147,24 +165,28 @@
    <TextBlock Grid.Column="1" Text="素材中心" FontWeight="SemiBold" VerticalAlignment="Center"/>
   </Grid>
   <Grid Grid.Row="1" ColumnDefinitions="2*,3*,Auto" Padding="18,0,18,8" ColumnSpacing="14">
-   <Grid x:Name="LibraryTabStrip" Visibility="Collapsed" ColumnDefinitions="*,Auto" ColumnSpacing="6" VerticalAlignment="Center">
+   <Grid x:Name="LibraryTabStrip" Visibility="Collapsed" VerticalAlignment="Center">
     <TabView x:Name="LibraryTabs" Height="38" TabWidthMode="SizeToContent" IsAddTabButtonVisible="False"
             CanDragTabs="False" CanReorderTabs="False" SelectionChanged="OnLibraryTabChanged"
-            TabCloseRequested="OnLibraryTabClosed" AutomationProperties.Name="素材库标签页"/>
-    <DropDownButton Grid.Column="1" x:Name="AddLibraryTab" VerticalAlignment="Center" Padding="8,4"
-                   AutomationProperties.Name="新建素材库标签页" ToolTipService.ToolTip="打开素材库标签页">
-    <SymbolIcon Symbol="Add"/>
-    <DropDownButton.Flyout><MenuFlyout Opening="OpenLibraryTabsMenu"/></DropDownButton.Flyout>
-    </DropDownButton>
+            TabCloseRequested="OnLibraryTabClosed" AutomationProperties.Name="素材库标签页">
+     <TabView.TabStripFooter>
+      <DropDownButton x:Name="AddLibraryTab" VerticalAlignment="Center" Margin="6,0,0,0" Padding="6,3"
+                      Background="Transparent" BorderThickness="0" CornerRadius="8"
+                      AutomationProperties.Name="新建素材库标签页" ToolTipService.ToolTip="打开素材库标签页">
+       <FontIcon Glyph="&#xE710;" FontSize="14"/>
+       <DropDownButton.Flyout><MenuFlyout Opening="OpenLibraryTabsMenu"/></DropDownButton.Flyout>
+      </DropDownButton>
+     </TabView.TabStripFooter>
+    </TabView>
    </Grid>
    <Grid Grid.Column="1" ColumnDefinitions="*,Auto" MaxWidth="680" ColumnSpacing="6">
     <AutoSuggestBox x:Name="SearchBox" PlaceholderText="搜索名称、路径或标签" QueryIcon="Find"
                     Loaded="OnSearchLoaded" TextChanged="OnSearchTextChanged" QuerySubmitted="OnSearchSubmitted"
                     PreviewKeyDown="OnSearchPreviewKeyDown"
-                    AutomationProperties.Name="搜索素材" VerticalAlignment="Center"
+                    AutomationProperties.Name="搜索素材" VerticalAlignment="Center" CornerRadius="9"
                     ToolTipService.ToolTip="用空格分隔关键词，用引号搜索词组。按向下键进入结果。"/>
     <DropDownButton x:Name="SearchScopeButton" Grid.Column="1" Content="搜索范围" VerticalAlignment="Center"
-                    AutomationProperties.Name="搜索范围">
+                    AutomationProperties.Name="搜索范围" Background="Transparent" BorderThickness="0" CornerRadius="8">
      <DropDownButton.Flyout><MenuFlyout Opening="OnSearchScopeOpening"/></DropDownButton.Flyout>
     </DropDownButton>
    </Grid>
@@ -173,7 +195,7 @@
             AutomationProperties.Name="保存为智能文件夹" ToolTipService.ToolTip="保存当前搜索与筛选为智能文件夹">
      <SymbolIcon Symbol="Save"/>
     </Button>
-    <Button x:Name="AiQueueButton" Content="AI 助手" Click="OnAIAssistant" IsEnabled="False"/>
+    <Button x:Name="AiQueueButton" Content="AI 助手" Style="{StaticResource QuietButton}" Click="OnAIAssistant" IsEnabled="False"/>
     <Button x:Name="SettingsButton" Style="{StaticResource IconButton}" Click="ShowSettings"
             AutomationProperties.Name="设置" ToolTipService.ToolTip="设置">
      <FontIcon Glyph="&#xE713;"/>
@@ -181,6 +203,8 @@
    </StackPanel>
   </Grid>
   <Grid Grid.Row="2" ColumnDefinitions="224,12,*,12,304" x:Name="BodyGrid" Padding="12,0,12,0" SizeChanged="OnBodySizeChanged">
+   <Border Grid.Column="2" Grid.ColumnSpan="3" Background="{ThemeResource WorkspaceCanvasBrush}"
+           BorderBrush="{ThemeResource WorkspaceEdgeBrush}" BorderThickness="1" CornerRadius="13" IsHitTestVisible="False"/>
    <Grid x:Name="SidebarPane" RowDefinitions="Auto,Auto,*,Auto" RowSpacing="12" Padding="0,4,0,8">
     <StackPanel Spacing="6">
     <ListView x:Name="LibraryNavigation" SelectionChanged="OnLibraryNavigation" SelectionMode="Single" Background="Transparent" Padding="4,0">
@@ -333,15 +357,15 @@
    <local:WorkspaceDivider Grid.Column="1" x:Name="SidebarDivider" Style="{StaticResource DividerStyle}" PointerPressed="OnDividerPressed" PointerMoved="OnDividerMoved" PointerReleased="OnDividerReleased" PointerCaptureLost="OnDividerCaptureLost"
            KeyDown="OnDividerKeyDown" DoubleTapped="OnDividerDoubleTapped" AutomationProperties.Name="调整文件夹栏宽度"
            ToolTipService.ToolTip="拖动或用左右方向键调整，双击或 Home 恢复默认"/>
-   <Border Grid.Column="2" Background="{ThemeResource WorkspaceCanvasBrush}" BorderBrush="{ThemeResource WorkspaceEdgeBrush}" BorderThickness="1" CornerRadius="12">
-    <Grid RowDefinitions="Auto,Auto,Auto,*,Auto,Auto" Padding="16,8,16,8" RowSpacing="9">
+   <Border Grid.Column="2" BorderThickness="1" BorderBrush="Transparent">
+    <Grid RowDefinitions="Auto,Auto,Auto,*,Auto,Auto" Padding="16,8,10,8" RowSpacing="10">
      <Grid Grid.Row="1" x:Name="BrowserHeading" ColumnDefinitions="*,Auto" RowDefinitions="Auto,Auto" ColumnSpacing="8"
            SizeChanged="OnBrowserHeadingSizeChanged" Margin="4,0,0,0">
-      <StackPanel x:Name="BrowserTitleStack" Spacing="3"><TextBlock x:Name="ScopeTitle" Text="全部素材" FontSize="23" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" AutomationProperties.HeadingLevel="Level1"/><TextBlock x:Name="ScopeSubtitle" Text="正在打开本地索引…" Style="{StaticResource SecondaryText}" TextTrimming="CharacterEllipsis"/>
+      <StackPanel x:Name="BrowserTitleStack" Spacing="3"><TextBlock x:Name="ScopeTitle" Text="全部素材" FontSize="25" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" AutomationProperties.HeadingLevel="Level1"/><TextBlock x:Name="ScopeSubtitle" Text="正在打开本地索引…" Style="{StaticResource SecondaryText}" TextTrimming="CharacterEllipsis"/>
        <Button x:Name="SearchAssistantButton" Content="交给 AI 助手" Click="OnSearchAssistant" Visibility="Collapsed" Padding="8,3"/>
       </StackPanel>
       <Grid Grid.Column="1" x:Name="BrowserFilters" ColumnDefinitions="Auto,1.1*,0.9*" ColumnSpacing="6" VerticalAlignment="Center">
-       <ToggleButton x:Name="RecursiveButton" Content="含子文件夹" IsChecked="False" Click="OnFilterChanged"
+       <ToggleButton x:Name="RecursiveButton" Content="含子文件夹" IsChecked="False" Click="OnFilterChanged" BorderThickness="0" CornerRadius="8"
                      AutomationProperties.Name="包含当前文件夹的子文件夹" ToolTipService.ToolTip="包含当前文件夹的子文件夹"/>
        <ComboBox Grid.Column="1" x:Name="KindBox" MinWidth="0" MaxWidth="108" HorizontalAlignment="Stretch" SelectedIndex="0" SelectionChanged="OnFilterChanged" AutomationProperties.Name="素材格式"><ComboBoxItem Content="全部格式" Tag="all"/><ComboBoxItem Content="图片" Tag="image"/><ComboBoxItem Content="视频" Tag="video"/><ComboBoxItem Content="音频" Tag="audio"/><ComboBoxItem Content="文档" Tag="document"/><ComboBoxItem Content="字体" Tag="font"/><ComboBoxItem Content="工程 / 3D" Tag="project"/><ComboBoxItem Content="压缩包" Tag="archive"/><ComboBoxItem Content="其他" Tag="other"/></ComboBox>
        <ComboBox Grid.Column="2" x:Name="SortBox" MinWidth="0" MaxWidth="112" HorizontalAlignment="Stretch" SelectedIndex="0" SelectionChanged="OnFilterChanged" AutomationProperties.Name="素材排序"><ComboBoxItem Content="最近修改" Tag="modified"/><ComboBoxItem Content="名称" Tag="name"/><ComboBoxItem Content="文件大小" Tag="size"/><ComboBoxItem x:Name="RelevanceSortItem" Content="相关度" Tag="relevance" Visibility="Collapsed"/></ComboBox>
@@ -406,9 +430,9 @@
                     Padding="4" CornerRadius="6" AutomationProperties.Name="{x:Bind Name}" ToolTipService.ToolTip="{x:Bind Name}"
                     AutomationProperties.HelpText="单击选择，双击或按 Enter 打开">
              <Grid RowDefinitions="Auto,*" RowSpacing="4">
-              <Border Background="{ThemeResource WorkspaceTileBrush}" CornerRadius="8">
+              <Border Background="{ThemeResource WorkspaceFolderBrush}" CornerRadius="10">
                <local:SquareThumbnailGrid>
-                <FontIcon Glyph="&#xE8B7;" FontSize="25" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}"/>
+                <FontIcon Glyph="&#xE8B7;" FontSize="25" Foreground="{ThemeResource WorkspaceAccentBrush}"/>
                 <Border CornerRadius="6">
                  <Border.Background><ImageBrush ImageSource="{x:Bind Cover, Mode=OneWay}" Stretch="UniformToFill"/></Border.Background>
                 </Border>
@@ -419,7 +443,7 @@
                <TextBlock Grid.Column="1" Text="{x:Bind CountText}" Style="{StaticResource SecondaryText}" VerticalAlignment="Center"/>
               </Grid>
               <Border Grid.RowSpan="2" Margin="-3" CornerRadius="5" BorderThickness="2"
-                      BorderBrush="{ThemeResource AccentFillColorDefaultBrush}" IsHitTestVisible="False"
+                      BorderBrush="{ThemeResource WorkspaceAccentBrush}" IsHitTestVisible="False"
                       Visibility="{x:Bind SelectionVisibility, Mode=OneWay}"/>
              </Grid>
             </Button>
@@ -436,7 +460,7 @@
         </Grid>
        </GridView.Header>
        <GridView.ItemsPanel><ItemsPanelTemplate><ItemsWrapGrid Orientation="Horizontal" MaximumRowsOrColumns="20" Loaded="OnGalleryPanelLoaded"/></ItemsPanelTemplate></GridView.ItemsPanel>
-       <GridView.ItemContainerStyle><Style TargetType="GridViewItem"><Setter Property="Margin" Value="0,0,8,6"/><Setter Property="Padding" Value="2"/><Setter Property="CornerRadius" Value="8"/><Setter Property="HorizontalContentAlignment" Value="Stretch"/><Setter Property="VerticalContentAlignment" Value="Stretch"/></Style></GridView.ItemContainerStyle>
+       <GridView.ItemContainerStyle><Style TargetType="GridViewItem"><Setter Property="Margin" Value="0,0,8,6"/><Setter Property="Padding" Value="2"/><Setter Property="CornerRadius" Value="12"/><Setter Property="HorizontalContentAlignment" Value="Stretch"/><Setter Property="VerticalContentAlignment" Value="Stretch"/></Style></GridView.ItemContainerStyle>
       </GridView>
       <ListView x:Name="DetailsList" Loaded="OnAssetViewLoaded" Visibility="Collapsed" ItemTemplate="{StaticResource AssetRow}" SelectionMode="Extended" SelectionChanged="OnSelectionChanged" ContainerContentChanging="OnContainerChanging" IsItemClickEnabled="True" ItemClick="OnAssetClick" DoubleTapped="OnAssetDoubleTapped" ContextRequested="OnAssetContext">
        <ListView.ItemContainerStyle><Style TargetType="ListViewItem"><Setter Property="HorizontalContentAlignment" Value="Stretch"/></Style></ListView.ItemContainerStyle>
@@ -490,10 +514,10 @@
    <local:WorkspaceDivider Grid.Column="3" x:Name="InspectorDivider" Style="{StaticResource DividerStyle}" PointerPressed="OnDividerPressed" PointerMoved="OnDividerMoved" PointerReleased="OnDividerReleased" PointerCaptureLost="OnDividerCaptureLost"
            KeyDown="OnDividerKeyDown" DoubleTapped="OnDividerDoubleTapped" AutomationProperties.Name="调整预览栏宽度"
            ToolTipService.ToolTip="拖动或用左右方向键调整，双击或 Home 恢复默认"/>
-   <Border Grid.Column="4" x:Name="InspectorPane" Background="{ThemeResource WorkspaceInspectorBrush}" BorderBrush="{ThemeResource WorkspaceEdgeBrush}" BorderThickness="1" CornerRadius="12">
-    <Grid x:Name="PreviewSection" RowDefinitions="Auto,0,0,*" Padding="14" SizeChanged="OnPreviewSectionSizeChanged">
+   <Border Grid.Column="4" x:Name="InspectorPane" Background="{ThemeResource WorkspaceInspectorBrush}" BorderBrush="{ThemeResource WorkspaceEdgeBrush}" BorderThickness="0,1,1,1" CornerRadius="0,13,13,0">
+    <Grid x:Name="PreviewSection" RowDefinitions="Auto,0,0,*" Padding="15,14,14,14" SizeChanged="OnPreviewSectionSizeChanged">
      <TextBlock x:Name="PreviewHeading" Text="预览与详情" Style="{StaticResource SectionText}" Margin="0,0,0,12" SizeChanged="OnPreviewSectionSizeChanged" AutomationProperties.HeadingLevel="Level2"/>
-     <Border Grid.Row="1" x:Name="PreviewWell" CornerRadius="9" Background="{ThemeResource LayerFillColorAltBrush}" Visibility="Collapsed">
+     <Border Grid.Row="1" x:Name="PreviewWell" CornerRadius="11" Background="{ThemeResource LayerFillColorAltBrush}" Visibility="Collapsed">
       <Grid RowDefinitions="*,Auto">
       <Grid x:Name="InspectorPlayerHost">
        <Image x:Name="PreviewImage" Stretch="Uniform"/>
@@ -537,29 +561,37 @@
        <TextBlock x:Name="MetadataText" TextWrapping="Wrap" FontSize="13" IsTextSelectionEnabled="True"/>
       </StackPanel>
       <StackPanel x:Name="TagsEditor" Spacing="8" Visibility="Collapsed">
-       <DropDownButton x:Name="RatingButton" Content="未评分" HorizontalAlignment="Left">
-        <DropDownButton.Flyout><MenuFlyout Opening="OnRatingMenuOpening"/></DropDownButton.Flyout>
-       </DropDownButton>
-       <TextBlock Text="共享标签" FontWeight="SemiBold"/>
+       <Border Height="1" Background="{ThemeResource WorkspaceEdgeBrush}"/>
+       <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="4">
+        <TextBlock Text="标记" Style="{StaticResource SectionText}" VerticalAlignment="Center"/>
+        <DropDownButton Grid.Column="1" x:Name="RatingButton" Content="未评分" Background="Transparent" BorderThickness="0" Padding="6,4" CornerRadius="8">
+         <DropDownButton.Flyout><MenuFlyout Opening="OnRatingMenuOpening"/></DropDownButton.Flyout>
+        </DropDownButton>
+        <ToggleButton Grid.Column="2" x:Name="FavoriteButton" Click="ToggleFavorite" Background="Transparent" BorderThickness="0"
+                      Padding="7,4" CornerRadius="8" AutomationProperties.Name="收藏" ToolTipService.ToolTip="收藏">
+         <FontIcon Glyph="&#xE734;" FontSize="14"/>
+        </ToggleButton>
+       </Grid>
+       <TextBlock Text="共享标签" Style="{StaticResource SectionText}"/>
        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
         <TextBox x:Name="TagsBox" PlaceholderText="用逗号分隔标签" TextChanging="CaptureTagEdit" TextChanged="OnTagsEdited" KeyDown="OnTagsKeyDown" AutomationProperties.Name="共享标签" AcceptsReturn="False" MaxLength="2000"/>
         <Button Grid.Column="1" x:Name="TagSuggestionsButton" Click="ShowTagSuggestions" Padding="8,4" AutomationProperties.Name="选择已有标签" ToolTipService.ToolTip="选择已有标签"><FontIcon Glyph="&#xE712;" FontSize="16"/></Button>
        </Grid>
-       <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
-        <Button x:Name="SaveTagsButton" Content="保存标签" Click="SaveTags" HorizontalAlignment="Stretch"/>
-        <ToggleButton Grid.Column="1" x:Name="FavoriteButton" Content="收藏" Click="ToggleFavorite"/>
+       <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6">
+        <TextBlock x:Name="TagDraftText" Style="{StaticResource SecondaryText}" TextWrapping="Wrap" VerticalAlignment="Center"/>
+        <Button Grid.Column="1" x:Name="SaveTagsButton" Content="保存标签" Click="SaveTags" Style="{StaticResource QuietButton}"/>
        </Grid>
-       <TextBlock x:Name="TagDraftText" Style="{StaticResource SecondaryText}" TextWrapping="Wrap"/>
       </StackPanel>
-      <Expander x:Name="PathSection" Header="文件路径" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" Visibility="Collapsed">
+      <Expander x:Name="PathSection" Header="文件路径" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" Visibility="Collapsed"
+                Background="Transparent" BorderThickness="0" CornerRadius="8">
        <TextBlock x:Name="PathText" Style="{StaticResource SecondaryText}" TextWrapping="Wrap" IsTextSelectionEnabled="True"/>
       </Expander>
       <Grid ColumnDefinitions="*,*" ColumnSpacing="8">
        <Button x:Name="OpenOriginalButton" Content="打开原文件" Click="OpenOriginal"
-               HorizontalAlignment="Stretch" Padding="4,6" IsEnabled="False"/>
+               HorizontalAlignment="Stretch" Style="{StaticResource QuietButton}" IsEnabled="False"/>
        <Button Grid.Column="1" x:Name="RevealOriginalButton" Content="显示位置" Click="RevealOriginal"
                AutomationProperties.Name="在资源管理器中显示" ToolTipService.ToolTip="在资源管理器中显示"
-               HorizontalAlignment="Stretch" Padding="4,6" IsEnabled="False"/>
+               HorizontalAlignment="Stretch" Style="{StaticResource QuietButton}" IsEnabled="False"/>
        <Button Grid.ColumnSpan="2" x:Name="OpenSelectedFolderButton" Content="打开文件夹" Click="OnOpenSelectedFolder"
                HorizontalAlignment="Stretch" Visibility="Collapsed"/>
       </Grid>
