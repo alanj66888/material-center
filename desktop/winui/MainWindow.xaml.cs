@@ -175,7 +175,9 @@ public sealed partial class MainWindow : Window
                         foreach (var path in paths) expanded.Add(source + "\0" + path);
             updating = true;
             ListModeButton.IsChecked = workspace["list"]?.GetValue<bool>() ?? workspace["grid"]?.GetValue<bool>() == false;
+            RestoreLayoutPresets(workspace);
             RestoreGalleryPreferences(workspace);
+            ApplyWorkspacePanels();
             ApplyAppIcon(workspace["app_icon"]?.ToString() ?? "original");
             if (workspace["folder_sort"]?.ToString() is { } savedSort && FolderSorts.ContainsKey(savedSort)) folderSort = savedSort;
             UpdateViewVisibility();
@@ -183,6 +185,7 @@ public sealed partial class MainWindow : Window
             updating = false;
             initialized = true;
             AiQueueButton.IsEnabled = true;
+            LayoutMenuButton.IsEnabled = true;
             var snapshot = await catalogRead;
             if (!backgroundThumbnails)
                 await service.CallAsync("grid-cache-config", new { enabled = false }, closing.Token);

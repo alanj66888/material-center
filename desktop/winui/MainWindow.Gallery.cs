@@ -56,10 +56,10 @@ public sealed partial class MainWindow
     private (string, int)? lastFrameRequest;
     private bool hoverBusy;
     private int hoverPosition;
-    private const double DefaultSidebarWidth = 224, DefaultInspectorWidth = 304, DefaultDirectoryRatio = 0.64;
+    private const double DefaultSidebarWidth = 224, DefaultInspectorWidth = 304, DefaultDirectoryRatio = 0.64, DefaultThumbnailSize = 196;
     private const double MinimumSidebarWidth = 154, MinimumInspectorWidth = 214, MinimumGalleryWidth = 264;
     private const double MinimumSidebarSectionHeight = 68;
-    private double sidebarWidth = DefaultSidebarWidth, inspectorWidth = DefaultInspectorWidth, thumbnailSize = 196;
+    private double sidebarWidth = DefaultSidebarWidth, inspectorWidth = DefaultInspectorWidth, thumbnailSize = DefaultThumbnailSize;
     private string? paneWidthPriority;
     private double directoryRatio = DefaultDirectoryRatio;
     private double dividerStart, dividerExtent;
@@ -126,7 +126,9 @@ public sealed partial class MainWindow
         if (SidebarSections == null || SidebarContentHeight <= 0) return;
         var available = SidebarContentHeight;
         var min = Math.Min(MinimumSidebarSectionHeight, available / 2);
-        SidebarSections.RowDefinitions[0].Height = new(Math.Clamp(available * directoryRatio, min, available - min));
+        var tree = !layoutPanels.Folders ? 0 : !(layoutPanels.Categories || layoutPanels.Tags) ? available :
+            Math.Clamp(available * directoryRatio, min, available - min);
+        SidebarSections.RowDefinitions[0].Height = new(layoutPanels.FoldersOnTop ? tree : available - tree);
     }
 
     private void ChangeDirectoryHeight(double height)
@@ -144,15 +146,18 @@ public sealed partial class MainWindow
         var content = Math.Max(0, BodyGrid.ActualWidth - padding.Left - padding.Right -
             BodyGrid.ColumnDefinitions[1].Width.Value - BodyGrid.ColumnDefinitions[3].Width.Value);
         var budget = content - Math.Min(MinimumGalleryWidth, content * 0.38);
-        var minimumScale = Math.Min(1, budget / (MinimumSidebarWidth + MinimumInspectorWidth));
-        return (budget, MinimumSidebarWidth * minimumScale, MinimumInspectorWidth * minimumScale);
+        var left = ShowsSidebar ? MinimumSidebarWidth : 0;
+        var right = layoutPanels.Inspector ? MinimumInspectorWidth : 0;
+        var minimumScale = Math.Min(1, budget / Math.Max(1, left + right));
+        return (budget, left * minimumScale, right * minimumScale);
     }
 
     private void ApplyPaneWidths()
     {
         if (BodyGrid is null || BodyGrid.ActualWidth <= 0) return;
         var connected = catalog == null || Roots.Any();
-        BodyGrid.ColumnDefinitions[1].Width = BodyGrid.ColumnDefinitions[3].Width = new(connected ? 12 : 0);
+        BodyGrid.ColumnDefinitions[1].Width = new(connected && ShowsSidebar ? 12 : 0);
+        BodyGrid.ColumnDefinitions[3].Width = new(connected && layoutPanels.Inspector ? 12 : 0);
         if (!connected)
         {
             BodyGrid.ColumnDefinitions[0].Width = BodyGrid.ColumnDefinitions[4].Width = new(0);
@@ -160,8 +165,8 @@ public sealed partial class MainWindow
         }
         var (budget, leftMinimum, rightMinimum) = PaneWidthLimits();
         var extra = Math.Max(0, budget - leftMinimum - rightMinimum);
-        var left = Math.Min(extra, Math.Max(0, sidebarWidth - leftMinimum));
-        var right = Math.Min(extra, Math.Max(0, inspectorWidth - rightMinimum));
+        var left = ShowsSidebar ? Math.Min(extra, Math.Max(0, sidebarWidth - leftMinimum)) : 0;
+        var right = layoutPanels.Inspector ? Math.Min(extra, Math.Max(0, inspectorWidth - rightMinimum)) : 0;
         // 空间不足时优先满足最后调整的分栏，对侧空出来后恢复保存的宽度。
         if (paneWidthPriority == "sidebar") right = Math.Min(right, extra - left);
         else if (paneWidthPriority == "inspector") left = Math.Min(left, extra - right);
@@ -184,7 +189,7 @@ public sealed partial class MainWindow
         var position = args.GetCurrentPoint(BodyGrid).Position;
         dividerStart = divider.HorizontalBar ? position.Y : position.X;
         dividerExtent = divider == PreviewDivider ? PreviewWell.ActualHeight :
-            divider == TagDivider ? SidebarSections.RowDefinitions[0].ActualHeight :
+            divider == TagDivider ? DirectorySection.ActualHeight :
             BodyGrid.ColumnDefinitions[sidebar ? 0 : 4].ActualWidth;
         if (!divider.HorizontalBar) layoutAnchor = CaptureLayoutAnchor();
         args.Handled = true;
@@ -195,7 +200,8 @@ public sealed partial class MainWindow
         if (dividerPointer != args.Pointer.PointerId) return;
         var position = args.GetCurrentPoint(BodyGrid).Position;
         if (ReferenceEquals(sender, PreviewDivider)) ChangePreviewHeight(dividerExtent + position.Y - dividerStart);
-        else if (ReferenceEquals(sender, TagDivider)) ChangeDirectoryHeight(dividerExtent + position.Y - dividerStart);
+        else if (ReferenceEquals(sender, TagDivider))
+            ChangeDirectoryHeight(dividerExtent + (position.Y - dividerStart) * (layoutPanels.FoldersOnTop ? 1 : -1));
         else
         {
             var sidebar = ReferenceEquals(sender, SidebarDivider);
@@ -238,7 +244,7 @@ public sealed partial class MainWindow
             if (args.Key is not (VirtualKey.Up or VirtualKey.Down)) return;
             var verticalStep = args.Key == VirtualKey.Up ? -12 : 12;
             if (ReferenceEquals(sender, PreviewDivider)) ChangePreviewHeight(PreviewWell.ActualHeight + verticalStep);
-            else ChangeDirectoryHeight(SidebarSections.RowDefinitions[0].ActualHeight + verticalStep);
+            else ChangeDirectoryHeight(DirectorySection.ActualHeight + verticalStep * (layoutPanels.FoldersOnTop ? 1 : -1));
             QueueLayoutSave();
             args.Handled = true;
             return;

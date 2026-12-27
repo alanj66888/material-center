@@ -217,6 +217,12 @@ public sealed partial class MainWindow
                 connect_visible = ConnectButton.Visibility == Visibility.Visible,
                 drop_target = Coordinate(ScopeTitle),
                 settings = Coordinate(SettingsButton), library_manage = Coordinate(LibraryManageButton),
+                layout_menu = Coordinate(LayoutMenuButton), layout_dialog = showingLayoutDialog,
+                layout_save = menuItems.OfType<MenuFlyoutItem>().FirstOrDefault(item => item.Text == "另存为新布局…")
+                    is { } saveLayout ? Coordinate(saveLayout) : null,
+                layout_choices = menuItems.OfType<ToggleMenuFlyoutItem>().Where(item => savedLayouts.ContainsKey(item.Text))
+                    .ToDictionary(item => item.Text, item => Coordinate(item)),
+                active_layout = activeLayoutName, layout_panels = layoutPanels,
                 library_node = rootItem == null ? null : Coordinate(rootItem, 0.6),
                 settings_open = settingsDialog?.IsLoaded == true,
                 sidebar_width = sidebarWidth, inspector_width = inspectorWidth,

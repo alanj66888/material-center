@@ -3598,6 +3598,34 @@ public sealed partial class MainWindow
             BodyGrid.ColumnDefinitions[2].ActualWidth >= MinimumGalleryWidth - 1, "右栏可借用左栏余量，素材区保持可用");
         Check(sidebarWidth == preferredSidebar && paneWidthPriority == "inspector", "拖宽预览栏保留原来的文件树宽度偏好");
         ResetDivider(InspectorDivider);
+
+        Check(Bounds(DirectorySection, SidebarSections).Top < Bounds(SidebarCategories, SidebarSections).Top,
+            "默认先显示文件夹树，分类与收藏位于下方");
+        var originalLayout = CaptureWorkspaceLayout();
+        var originalRoute = route;
+        await SaveNamedLayoutAsync("浏览素材");
+        var review = originalLayout with
+        {
+            SidebarWidth = 280, DirectoryRatio = 0.47, PreviewHeight = 215, ThumbnailSize = 172, List = true,
+            Panels = originalLayout.Panels with { Inspector = false, Tags = false, FoldersOnTop = false }
+        };
+        ApplyWorkspaceLayout(null, review);
+        await SaveNamedLayoutAsync("审片");
+        var stored = await service.CallAsync("workspace");
+        savedLayouts.Clear();
+        RestoreLayoutPresets(stored);
+        Check(activeLayoutName == "审片" && savedLayouts.Count == 2, "工作区可保存并读取两个独立命名的布局");
+
+        ApplyWorkspaceLayout("浏览素材", savedLayouts["浏览素材"]);
+        await UntilAsync(() => Gallery.Visibility == Visibility.Visible && InspectorPane.Visibility == Visibility.Visible &&
+            SidebarTagsSection.Visibility == Visibility.Visible && Grid.GetRow(DirectorySection) == 0, "切回网格布局并显示文件夹树和预览");
+        ApplyWorkspaceLayout("审片", savedLayouts["审片"]);
+        await UntilAsync(() => DetailsList.Visibility == Visibility.Visible && InspectorPane.Visibility == Visibility.Collapsed &&
+            SidebarTagsSection.Visibility == Visibility.Collapsed && Grid.GetRow(DirectorySection) == 2, "切换布局恢复列表、面板可见性和侧栏顺序");
+        Check(route == originalRoute && collection?.Count == 115 && sidebarWidth == 280 && directoryRatio == 0.47 &&
+            preferredPreviewHeight == 215 && thumbnailSize == 172,
+            "布局切换保留当前素材范围并恢复缩略图与分隔尺寸");
+        ApplyWorkspaceLayout(null, originalLayout);
     }
 
     private async Task RunInspectorLayoutSmokeAsync()

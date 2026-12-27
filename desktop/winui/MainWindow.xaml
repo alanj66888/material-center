@@ -38,6 +38,7 @@
     </ResourceDictionary>
    </ResourceDictionary.ThemeDictionaries>
    <CornerRadius x:Key="GridViewItemCornerRadius">12</CornerRadius>
+   <CornerRadius x:Key="ListViewItemCornerRadius">8</CornerRadius>
    <Style x:Key="IconButton" TargetType="Button"><Setter Property="Width" Value="36"/><Setter Property="Height" Value="36"/><Setter Property="Padding" Value="0"/><Setter Property="Background" Value="Transparent"/><Setter Property="BorderThickness" Value="0"/></Style>
    <Style x:Key="SecondaryText" TargetType="TextBlock"><Setter Property="Foreground" Value="{ThemeResource TextFillColorSecondaryBrush}"/><Setter Property="FontSize" Value="12"/></Style>
    <Style x:Key="SectionText" TargetType="TextBlock">
@@ -196,6 +197,11 @@
      <SymbolIcon Symbol="Save"/>
     </Button>
     <Button x:Name="AiQueueButton" Content="AI 助手" Style="{StaticResource QuietButton}" Click="OnAIAssistant" IsEnabled="False"/>
+    <DropDownButton x:Name="LayoutMenuButton" Content="布局" Padding="8,5" Background="Transparent" BorderThickness="0"
+                    CornerRadius="10" IsEnabled="False" AutomationProperties.Name="布局工作区"
+                    ToolTipService.ToolTip="自定义、保存或切换布局工作区">
+     <DropDownButton.Flyout><MenuFlyout Opening="OnLayoutMenuOpening" Placement="BottomEdgeAlignedRight"/></DropDownButton.Flyout>
+    </DropDownButton>
     <Button x:Name="SettingsButton" Style="{StaticResource IconButton}" Click="ShowSettings"
             AutomationProperties.Name="设置" ToolTipService.ToolTip="设置">
      <FontIcon Glyph="&#xE713;"/>
@@ -204,9 +210,61 @@
   </Grid>
   <Grid Grid.Row="2" ColumnDefinitions="224,12,*,12,304" x:Name="BodyGrid" Padding="12,0,12,0" SizeChanged="OnBodySizeChanged">
    <Border Grid.Column="2" Grid.ColumnSpan="3" Background="{ThemeResource WorkspaceCanvasBrush}"
-           BorderBrush="{ThemeResource WorkspaceEdgeBrush}" BorderThickness="1" CornerRadius="13" IsHitTestVisible="False"/>
-   <Grid x:Name="SidebarPane" RowDefinitions="Auto,Auto,*,Auto" RowSpacing="12" Padding="0,4,0,8">
-    <StackPanel Spacing="6">
+           BorderBrush="{ThemeResource WorkspaceEdgeBrush}" BorderThickness="1" CornerRadius="16" IsHitTestVisible="False"/>
+   <Grid x:Name="SidebarPane" RowDefinitions="*,Auto" RowSpacing="9" Padding="0,4,0,8">
+    <Grid x:Name="SidebarSections" RowDefinitions="*,6,*" SizeChanged="OnSidebarSectionsSizeChanged">
+     <Grid x:Name="DirectorySection" RowDefinitions="Auto,Auto,*,Auto" SizeChanged="ClipSidebarSection">
+      <Grid.Clip><RectangleGeometry/></Grid.Clip>
+      <Grid ColumnDefinitions="*,Auto,Auto" Margin="12,0,6,0">
+       <TextBlock Text="文件夹" Style="{StaticResource SectionText}" VerticalAlignment="Center" AutomationProperties.HeadingLevel="Level2"/>
+       <Button Grid.Column="1" x:Name="FolderSortButton" Click="ShowFolderSort" Padding="5,2" Background="Transparent" BorderThickness="0" AutomationProperties.Name="文件夹排序" ToolTipService.ToolTip="文件夹排序"><FontIcon Glyph="&#xE8CB;" FontSize="14"/></Button>
+       <Button Grid.Column="2" x:Name="LibraryManageButton" Content="管理" Padding="6,2" Background="Transparent" BorderThickness="0"
+               AutomationProperties.Name="管理已连接素材库" ToolTipService.ToolTip="管理已连接素材库" IsEnabled="False">
+        <Button.Flyout><MenuFlyout>
+         <MenuFlyoutItem x:Name="RescanAllLibrariesItem" Text="重新扫描全部素材库" Click="RescanAllFolders"/>
+         <MenuFlyoutItem Text="共享标签状态…" Click="ShowSharedLibraries"/>
+         <MenuFlyoutSeparator/>
+         <MenuFlyoutSubItem x:Name="ConnectAnotherLibraryItem" Text="连接其他文件夹">
+          <MenuFlyoutItem Text="选择文件夹…" Click="ChooseFolder"/>
+          <MenuFlyoutItem Text="输入本机或 NAS 路径…" Click="EnterFolderPath"/>
+         </MenuFlyoutSubItem>
+        </MenuFlyout></Button.Flyout>
+       </Button>
+      </Grid>
+      <AutoSuggestBox Grid.Row="1" x:Name="FolderSearch" PlaceholderText="查找文件夹" QueryIcon="Find" TextChanged="OnFolderSearch"
+                      Margin="8,6,8,0" AutomationProperties.Name="查找文件夹" CornerRadius="10"/>
+      <TreeView Grid.Row="2" x:Name="FolderTree" SelectionMode="Single" ItemInvoked="OnFolderInvoked" Expanding="OnFolderExpanded"
+                Collapsed="OnFolderCollapsed" ContextRequested="OnFolderContext" ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                Margin="0,6,0,0">
+       <TreeView.ItemContainerStyle>
+        <Style TargetType="TreeViewItem">
+         <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+        </Style>
+       </TreeView.ItemContainerStyle>
+       <TreeView.ItemTemplate>
+        <DataTemplate x:DataType="TreeViewNode">
+         <Grid ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="6" Margin="0,0,8,0"
+               ToolTipService.ToolTip="{x:Bind ((local:FolderTreeLabel)Content).Description}">
+          <FontIcon Glyph="&#xE8B7;" FontSize="14" VerticalAlignment="Center"
+                    Foreground="{ThemeResource TextFillColorSecondaryBrush}" AutomationProperties.AccessibilityView="Raw"/>
+          <TextBlock Grid.Column="1" Text="{x:Bind ((local:FolderTreeLabel)Content).Name}"
+                     TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
+          <TextBlock Grid.Column="2" Text="{x:Bind ((local:FolderTreeLabel)Content).Status}"
+                     Visibility="{x:Bind ((local:FolderTreeLabel)Content).StatusVisibility}"
+                     Style="{StaticResource SecondaryText}" VerticalAlignment="Center"/>
+          <TextBlock Grid.Column="3" x:Name="FolderTreeCount" Text="{x:Bind ((local:FolderTreeLabel)Content).Count}"
+                     Style="{StaticResource SecondaryText}" VerticalAlignment="Center" TextAlignment="Right"/>
+         </Grid>
+        </DataTemplate>
+       </TreeView.ItemTemplate>
+      </TreeView>
+      <TextBlock Grid.Row="3" x:Name="FolderSearchNote" Style="{StaticResource SecondaryText}" Margin="12,6,12,4"
+                 TextWrapping="Wrap" Visibility="Collapsed"/>
+     </Grid>
+     <ScrollViewer Grid.Row="2" x:Name="SidebarLowerSection" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto"
+                   Padding="0,5,0,0">
+     <StackPanel Spacing="10">
+     <StackPanel x:Name="SidebarCategories" Spacing="6">
     <ListView x:Name="LibraryNavigation" SelectionChanged="OnLibraryNavigation" SelectionMode="Single" Background="Transparent" Padding="4,0">
      <ListView.Resources>
       <Style TargetType="ListViewItem">
@@ -268,70 +326,16 @@
      </ListView>
     </Grid>
     </StackPanel>
-    <AutoSuggestBox Grid.Row="1" x:Name="FolderSearch" PlaceholderText="查找文件夹" QueryIcon="Find" TextChanged="OnFolderSearch" Margin="8,0" AutomationProperties.Name="查找文件夹"/>
-    <Grid Grid.Row="2" x:Name="SidebarSections" RowDefinitions="*,6,*" SizeChanged="OnSidebarSectionsSizeChanged">
-     <Grid x:Name="DirectorySection" RowDefinitions="Auto,*,Auto" SizeChanged="ClipSidebarSection">
-      <Grid.Clip><RectangleGeometry/></Grid.Clip>
-      <Grid ColumnDefinitions="*,Auto,Auto" Margin="12,0,6,0">
-       <TextBlock Text="已连接" Style="{StaticResource SectionText}" VerticalAlignment="Center" AutomationProperties.HeadingLevel="Level2"/>
-       <Button Grid.Column="1" x:Name="FolderSortButton" Click="ShowFolderSort" Padding="5,2" Background="Transparent" BorderThickness="0" AutomationProperties.Name="文件夹排序" ToolTipService.ToolTip="文件夹排序"><FontIcon Glyph="&#xE8CB;" FontSize="14"/></Button>
-       <Button Grid.Column="2" x:Name="LibraryManageButton" Content="管理" Padding="6,2" Background="Transparent" BorderThickness="0"
-               AutomationProperties.Name="管理已连接素材库" ToolTipService.ToolTip="管理已连接素材库" IsEnabled="False">
-        <Button.Flyout><MenuFlyout>
-         <MenuFlyoutItem x:Name="RescanAllLibrariesItem" Text="重新扫描全部素材库" Click="RescanAllFolders"/>
-         <MenuFlyoutItem Text="共享标签状态…" Click="ShowSharedLibraries"/>
-         <MenuFlyoutSeparator/>
-         <MenuFlyoutSubItem x:Name="ConnectAnotherLibraryItem" Text="连接其他文件夹">
-          <MenuFlyoutItem Text="选择文件夹…" Click="ChooseFolder"/>
-          <MenuFlyoutItem Text="输入本机或 NAS 路径…" Click="EnterFolderPath"/>
-         </MenuFlyoutSubItem>
-        </MenuFlyout></Button.Flyout>
-       </Button>
-      </Grid>
-      <TreeView Grid.Row="1" x:Name="FolderTree" SelectionMode="Single" ItemInvoked="OnFolderInvoked" Expanding="OnFolderExpanded"
-                Collapsed="OnFolderCollapsed" ContextRequested="OnFolderContext" ScrollViewer.HorizontalScrollBarVisibility="Disabled"
-                Margin="0,6,0,0">
-       <TreeView.ItemContainerStyle>
-        <Style TargetType="TreeViewItem">
-         <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
-        </Style>
-       </TreeView.ItemContainerStyle>
-       <TreeView.ItemTemplate>
-        <DataTemplate x:DataType="TreeViewNode">
-         <Grid ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="6" Margin="0,0,8,0"
-               ToolTipService.ToolTip="{x:Bind ((local:FolderTreeLabel)Content).Description}">
-          <FontIcon Glyph="&#xE8B7;" FontSize="14" VerticalAlignment="Center"
-                    Foreground="{ThemeResource TextFillColorSecondaryBrush}" AutomationProperties.AccessibilityView="Raw"/>
-          <TextBlock Grid.Column="1" Text="{x:Bind ((local:FolderTreeLabel)Content).Name}"
-                     TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
-          <TextBlock Grid.Column="2" Text="{x:Bind ((local:FolderTreeLabel)Content).Status}"
-                     Visibility="{x:Bind ((local:FolderTreeLabel)Content).StatusVisibility}"
-                     Style="{StaticResource SecondaryText}" VerticalAlignment="Center"/>
-          <TextBlock Grid.Column="3" x:Name="FolderTreeCount" Text="{x:Bind ((local:FolderTreeLabel)Content).Count}"
-                     Style="{StaticResource SecondaryText}" VerticalAlignment="Center" TextAlignment="Right"/>
-         </Grid>
-        </DataTemplate>
-       </TreeView.ItemTemplate>
-      </TreeView>
-      <TextBlock Grid.Row="2" x:Name="FolderSearchNote" Style="{StaticResource SecondaryText}" Margin="12,6,12,4"
-                 TextWrapping="Wrap" Visibility="Collapsed"/>
-     </Grid>
-     <local:WorkspaceDivider Grid.RowSpan="2" x:Name="TagDivider" HorizontalBar="True" Style="{StaticResource SidebarDividerStyle}"
-      Height="12" VerticalAlignment="Bottom"
-      PointerPressed="OnDividerPressed" PointerMoved="OnDividerMoved" PointerReleased="OnDividerReleased" PointerCaptureLost="OnDividerCaptureLost"
-      KeyDown="OnDividerKeyDown" DoubleTapped="OnDividerDoubleTapped" AutomationProperties.Name="调整目录与标签区域"
-      AutomationProperties.HelpText="拖动边界或用上下方向键调整，双击或按 Home 恢复默认"/>
-     <Grid Grid.Row="2" RowDefinitions="Auto,Auto,*" RowSpacing="6" SizeChanged="ClipSidebarSection">
-      <Grid.Clip><RectangleGeometry/></Grid.Clip>
+     <Grid x:Name="SidebarTagsSection" RowDefinitions="Auto,Auto,*" RowSpacing="6">
       <Grid ColumnDefinitions="*,Auto" Margin="12,0,6,0">
-       <TextBlock Text="标签" Style="{StaticResource SecondaryText}" VerticalAlignment="Center"/>
+       <TextBlock Text="标签" Style="{StaticResource SectionText}" VerticalAlignment="Center"/>
        <Button Grid.Column="1" x:Name="TagSearchButton" Click="ToggleTagSearch" Padding="5,2" Background="Transparent" BorderThickness="0"
                AutomationProperties.Name="查找标签" ToolTipService.ToolTip="查找标签"><FontIcon Glyph="&#xE721;" FontSize="14"/></Button>
       </Grid>
       <AutoSuggestBox Grid.Row="1" x:Name="TagSearch" PlaceholderText="查找标签" AutomationProperties.Name="查找标签"
-                      QueryIcon="Find" Visibility="Collapsed" TextChanged="OnTagSearch" KeyDown="OnTagSearchKeyDown" Margin="8,0"/>
+                      QueryIcon="Find" Visibility="Collapsed" TextChanged="OnTagSearch" KeyDown="OnTagSearchKeyDown" Margin="8,0" CornerRadius="10"/>
       <ListView Grid.Row="2" x:Name="TagsList" SelectionMode="Single" SelectionChanged="OnTagSelected"
-                ContextRequested="OnSidebarTagContext" Background="Transparent">
+                ContextRequested="OnSidebarTagContext" Background="Transparent" MaxHeight="240">
        <ListView.ItemContainerStyle>
         <Style TargetType="ListViewItem">
          <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
@@ -351,8 +355,15 @@
        </ListView.ItemTemplate>
       </ListView>
      </Grid>
+     </StackPanel>
+     </ScrollViewer>
+     <local:WorkspaceDivider Grid.RowSpan="2" x:Name="TagDivider" HorizontalBar="True" Style="{StaticResource SidebarDividerStyle}"
+      Height="12" VerticalAlignment="Bottom"
+      PointerPressed="OnDividerPressed" PointerMoved="OnDividerMoved" PointerReleased="OnDividerReleased" PointerCaptureLost="OnDividerCaptureLost"
+      KeyDown="OnDividerKeyDown" DoubleTapped="OnDividerDoubleTapped" AutomationProperties.Name="调整文件树与侧栏导航"
+      AutomationProperties.HelpText="拖动边界或用上下方向键调整，双击或按 Home 恢复默认"/>
     </Grid>
-    <TextBlock Grid.Row="3" x:Name="ConnectedText" Style="{StaticResource SecondaryText}" Margin="12,0" TextWrapping="Wrap"/>
+    <TextBlock Grid.Row="1" x:Name="ConnectedText" Style="{StaticResource SecondaryText}" Margin="12,0" TextWrapping="Wrap"/>
    </Grid>
    <local:WorkspaceDivider Grid.Column="1" x:Name="SidebarDivider" Style="{StaticResource DividerStyle}" PointerPressed="OnDividerPressed" PointerMoved="OnDividerMoved" PointerReleased="OnDividerReleased" PointerCaptureLost="OnDividerCaptureLost"
            KeyDown="OnDividerKeyDown" DoubleTapped="OnDividerDoubleTapped" AutomationProperties.Name="调整文件夹栏宽度"
@@ -514,7 +525,7 @@
    <local:WorkspaceDivider Grid.Column="3" x:Name="InspectorDivider" Style="{StaticResource DividerStyle}" PointerPressed="OnDividerPressed" PointerMoved="OnDividerMoved" PointerReleased="OnDividerReleased" PointerCaptureLost="OnDividerCaptureLost"
            KeyDown="OnDividerKeyDown" DoubleTapped="OnDividerDoubleTapped" AutomationProperties.Name="调整预览栏宽度"
            ToolTipService.ToolTip="拖动或用左右方向键调整，双击或 Home 恢复默认"/>
-   <Border Grid.Column="4" x:Name="InspectorPane" Background="{ThemeResource WorkspaceInspectorBrush}" BorderBrush="{ThemeResource WorkspaceEdgeBrush}" BorderThickness="0,1,1,1" CornerRadius="0,13,13,0">
+   <Border Grid.Column="4" x:Name="InspectorPane" Background="{ThemeResource WorkspaceInspectorBrush}" BorderBrush="{ThemeResource WorkspaceEdgeBrush}" BorderThickness="0,1,1,1" CornerRadius="0,16,16,0">
     <Grid x:Name="PreviewSection" RowDefinitions="Auto,0,0,*" Padding="15,14,14,14" SizeChanged="OnPreviewSectionSizeChanged">
      <TextBlock x:Name="PreviewHeading" Text="预览与详情" Style="{StaticResource SectionText}" Margin="0,0,0,12" SizeChanged="OnPreviewSectionSizeChanged" AutomationProperties.HeadingLevel="Level2"/>
      <Border Grid.Row="1" x:Name="PreviewWell" CornerRadius="11" Background="{ThemeResource LayerFillColorAltBrush}" Visibility="Collapsed">

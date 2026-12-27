@@ -1637,12 +1637,9 @@ public sealed partial class MainWindow
     {
         var connected = Roots.Any();
         var availableUi = connected ? Visibility.Visible : Visibility.Collapsed;
-        if (SidebarPane.Visibility != availableUi)
-        {
-            SidebarPane.Visibility = InspectorPane.Visibility =
-                SidebarDivider.Visibility = InspectorDivider.Visibility = availableUi;
-            ApplyPaneWidths();
-        }
+        if ((SidebarPane.Visibility == Visibility.Visible) != (connected && ShowsSidebar) ||
+            (InspectorPane.Visibility == Visibility.Visible) != (connected && layoutPanels.Inspector))
+            ApplyWorkspacePanels();
         BrowserActions.Visibility = BrowserHeading.Visibility = BrowserNavigation.Visibility = availableUi;
         LibraryManageButton.IsEnabled = connected;
         ConnectButton.Visibility = connected ? Visibility.Collapsed : Visibility.Visible;
@@ -1753,6 +1750,7 @@ public sealed partial class MainWindow
                 route = savedRoute, library_tabs = libraryTabRoutes.ToArray(),
                 expanded = expanded.ToArray(), list = ListModeButton.IsChecked == true,
                 theme = RootGrid.RequestedTheme.ToString(),
+                layout_panels = layoutPanels, layout_presets = savedLayouts, active_layout = activeLayoutName,
                 panel_widths = new { sidebar = sidebarWidth, inspector = inspectorWidth, priority = paneWidthPriority },
                 thumbnail_size = thumbnailSize, card_information = new Dictionary<string, bool>(cardFields), folder_sort = folderSort,
                 directory_ratio = directoryRatio, preview_height = preferredPreviewHeight, app_icon = appIcon,
