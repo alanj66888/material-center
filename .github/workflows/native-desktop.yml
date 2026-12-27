@@ -1,0 +1,158 @@
+name: Native desktop
+on:
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  windows-media:
+    runs-on: ubuntu-24.04
+    container: debian:trixie-slim
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          apt-get update
+          apt-get install -y --no-install-recommends ca-certificates curl python3 make nasm gcc libc6-dev gcc-mingw-w64-x86-64-win32 meson ninja-build pkgconf
+          python3 packaging/prepare_ffmpeg.py win-x64
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MaterialCenter-windows-media
+          include-hidden-files: true
+          path: |
+            .build/release-media-noncommercial/win-x64/ffmpeg/
+            releases/ffmpeg-*-source.tar.xz
+          if-no-files-found: error
+  windows:
+    name: desktop (windows-2025, winui-x64)
+    needs: windows-media
+    runs-on: windows-2025
+    env:
+      PYTHONUTF8: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+      - run: |
+          python -m pip install --only-binary=:all: -r desktop/requirements-native.txt
+      - uses: dtolnay/rust-toolchain@stable
+      - run: |
+          python packaging/prepare_jpegxl.py win-x64
+          python packaging/prepare_jpegxl.py win-x64 --decoder affinity
+          python packaging/prepare_jpegxl.py win-x64 --decoder meshopt
+          python packaging/prepare_jpegxl.py win-x64 --decoder basisu
+          python packaging/prepare_jpegxl.py win-x64 --decoder fbx
+          python packaging/prepare_jpegxl.py win-x64 --decoder mesh-raster
+          python packaging/prepare_jpegxl.py win-x64 --decoder fig
+          python packaging/prepare_jpegxl.py win-x64 --decoder idml
+          python packaging/prepare_libredwg.py win-x64
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - shell: pwsh
+        run: |
+          if (-not (Get-Command ffmpeg -ErrorAction SilentlyContinue)) {
+            choco install ffmpeg -y --no-progress
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+          ffmpeg -version
+      - uses: actions/download-artifact@v4
+        with:
+          name: MaterialCenter-windows-media
+          path: .
+      - run: python packaging/build_winui.py --require-media --portable-zip releases/native/winui-x64/MaterialCenter-Windows-x64-Portable.zip
+      - run: python packaging/smoke_winui.py --executable releases/native/winui-x64/MaterialCenter/MaterialCenter.WinUI.exe --recovery --bundled-media
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MaterialCenter-native-winui-x64
+          path: releases/native/winui-x64/MaterialCenter-Windows-x64-Portable.zip
+          compression-level: 0
+          if-no-files-found: error
+      - name: Start Windows audio and check the default output
+        shell: powershell
+        run: |
+          foreach ($serviceName in @('AudioEndpointBuilder', 'Audiosrv')) {
+            $service = Get-Service -Name $serviceName -ErrorAction Stop
+            if ($service.StartType -eq 'Disabled') {
+              Set-Service -Name $serviceName -StartupType Manual
+            }
+            Start-Service -Name $serviceName -ErrorAction Stop
+            $service.WaitForStatus('Running', [TimeSpan]::FromSeconds(15))
+          }
+          $mediaDevice = [Windows.Media.Devices.MediaDevice,Windows.Media.Devices,ContentType=WindowsRuntime]
+          $defaultRole = [Windows.Media.Devices.AudioDeviceRole,Windows.Media.Devices,ContentType=WindowsRuntime]::Default
+          $outputDevice = $mediaDevice::GetDefaultAudioRenderId($defaultRole)
+          Write-Output ("default_audio_render=" + (-not [string]::IsNullOrWhiteSpace($outputDevice)))
+      - run: python packaging/smoke_winui.py --executable releases/native/winui-x64/MaterialCenter/MaterialCenter.WinUI.exe --stream --bundled-media
+      - run: python packaging/smoke_winui.py --executable releases/native/winui-x64/MaterialCenter/MaterialCenter.WinUI.exe
+      - run: python packaging/smoke_winui.py --executable releases/native/winui-x64/MaterialCenter/MaterialCenter.WinUI.exe --large
+      - run: python packaging/smoke_winui.py --executable releases/native/winui-x64/MaterialCenter/MaterialCenter.WinUI.exe --grid-cache
+      - run: python packaging/smoke_winui.py --executable releases/native/winui-x64/MaterialCenter/MaterialCenter.WinUI.exe --web-parity
+      - run: python packaging/smoke_winui.py --executable releases/native/winui-x64/MaterialCenter/MaterialCenter.WinUI.exe --layout
+  macos:
+    name: desktop (macos-26, mac-swiftui-arm64)
+    runs-on: macos-26
+    env:
+      PYTHONUTF8: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+      - run: |
+          python -m pip install --only-binary=:all: -r requirements.txt
+      - run: |
+          if ! command -v ffmpeg >/dev/null; then
+            brew install ffmpeg
+          fi
+      - name: Smoke test SwiftUI on Apple Silicon
+        shell: bash
+        run: |
+          test "$(uname -m)" = arm64
+          swift_args=(--package-path desktop/macos --scratch-path .build/macos-swiftui --configuration release --arch arm64)
+          swift build "${swift_args[@]}"
+          swift_bin="$(swift build "${swift_args[@]}" --show-bin-path)"
+          MATERIALCENTER_PYTHON="$(command -v python)" MATERIALCENTER_SERVICE_SCRIPT="$PWD/desktop/winui_service.py" \
+            python packaging/smoke_macos.py --executable "$swift_bin/MaterialCenter" --report .build/macos-swiftui/native-smoke.json
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: MaterialCenter-macos-native-smoke
+          path: .build/macos-swiftui/native-smoke.json
+          if-no-files-found: ignore
+      - run: |
+          python -m pip install --only-binary=:all: -r desktop/requirements-native.txt
+      - uses: dtolnay/rust-toolchain@stable
+      - run: |
+          python packaging/prepare_jpegxl.py mac-arm64
+          python packaging/prepare_jpegxl.py mac-arm64 --decoder affinity
+          python packaging/prepare_jpegxl.py mac-arm64 --decoder meshopt
+          python packaging/prepare_jpegxl.py mac-arm64 --decoder basisu
+          python packaging/prepare_jpegxl.py mac-arm64 --decoder fbx
+          python packaging/prepare_jpegxl.py mac-arm64 --decoder mesh-raster
+          python packaging/prepare_jpegxl.py mac-arm64 --decoder fig
+          python packaging/prepare_jpegxl.py mac-arm64 --decoder idml
+      - run: |
+          brew install meson ninja pkgconf
+          python packaging/prepare_libredwg.py mac-arm64
+          python packaging/prepare_ffmpeg.py mac-arm64
+      - run: |
+          python packaging/build_native.py --require-media
+          python packaging/smoke_macos.py
+          ditto -c -k --sequesterRsrc --keepParent releases/native/mac-swiftui-arm64/MaterialCenter.app releases/native/mac-swiftui-arm64/MaterialCenter-mac-swiftui-arm64.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MaterialCenter-native-mac-swiftui-arm64
+          path: releases/native/mac-swiftui-arm64/MaterialCenter-mac-swiftui-arm64.zip
+          if-no-files-found: error
+      - run: python -m unittest discover -s tests -p test_tag_notifications.py
+      - run: python packaging/build_native.py --require-media --legacy-wx
+      - run: python packaging/smoke_native.py --packaged
+      - run: python packaging/smoke_native.py --packaged --navigation
+      - run: python packaging/smoke_native.py --packaged --workspace
+      - run: python packaging/smoke_native.py --packaged --editing
+      - run: python packaging/smoke_native.py --packaged --drag-drop
+      - run: python packaging/smoke_native.py --packaged --smb-connect
+      - run: python packaging/smoke_native.py --packaged --thumbnail-cache
+      - run: python packaging/smoke_native.py --packaged --source-watch
+      - run: python packaging/smoke_native.py --packaged --progressive-playback --bundled-media

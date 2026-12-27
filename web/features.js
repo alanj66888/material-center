@@ -11,6 +11,7 @@ const infoCache = new Map(),
   infoQueue = [];
 let infoActive = 0,
   syncBusy = false,
+  nextTrashCheck = 0,
   previewGeneration = 0;
 const trashSelected = new Set();
 const webImageExtensions = new Set(
@@ -42,7 +43,40 @@ function informationKey(file) {
   return file.id + ":" + file.modified + ":" + file.size;
 }
 function mediaSource(file) {
-  return file.compatible ? "/compatible/" + file.id : "/media/" + file.id;
+  const prefix = file.compatible ? "/compatible/" : "/media/";
+  return prefix + file.id + "?v=" + encodeURIComponent(informationKey(file));
+}
+
+function previewPoster(file) {
+  const ready = document.querySelector(
+    '#gallery .thumb[data-id="' + file.id + '"] img.poster-ready',
+  );
+  return ready?.currentSrc || ready?.src;
+}
+
+function loadInteractivePoster(image, file, active, unavailable, cached) {
+  const url =
+    "/preview-image/" +
+    file.id +
+    "?interactive=1&wait=1&client=" +
+    encodeURIComponent(Catalog.client + ":preview") +
+    "&v=" +
+    encodeURIComponent(informationKey(file));
+  let attempts = 0;
+  image.onerror = () => {
+    if (!active()) return;
+    if (attempts >= 4) {
+      unavailable();
+      return;
+    }
+    const attempt = ++attempts;
+    // 解码队列满时可重试；切换素材或关闭窗口后不再请求。
+    setTimeout(() => {
+      if (active() && attempt === attempts)
+        image.src = url + "&retry=" + attempt;
+    }, attempt * 150);
+  };
+  image.src = cached || url;
 }
 function mediaSummary(file) {
   const meta = infoCache.get(informationKey(file)) || file;
@@ -212,21 +246,57 @@ function featureDataLoaded(data) {
   $("#sharedTags").textContent = shared.length
     ? "共享标签 · " + shared.length
     : "共享标签";
-  $("#sharedTags").title = "连接同一层 NAS 素材库根目录，启用后跨电脑同步标签";
+  $("#sharedTags").title = "连接同一层 NAS 素材库根目录，自动跨电脑同步标签";
 }
 async function synchronizeShared(manual = false) {
-  if (syncBusy || !state.roots.length || (!manual && document.hidden)) return;
-  if (
-    (!manual && document.activeElement?.closest("input,textarea")) ||
-    (document.querySelector("dialog[open]") && !manual)
-  )
-    return;
+  if (syncBusy || (manual ? !state.roots.length : document.hidden)) return;
+  const tagsOnly = !manual && Date.now() < nextTrashCheck;
   syncBusy = true;
   $("#syncTags").disabled = true;
   try {
-    const result = await api("sync-tags", { force: manual });
-    $("#trashCount").textContent = result.trash_count || 0;
-    if (manual || result.changed || state.view === "trash") await load();
+    const previewOpen = $("#preview").open;
+    const editor = previewOpen ? $("#tagInput") : $("#inspectTags");
+    const watchId = previewOpen ? editor.dataset.fileId : state.selected;
+    const saveEpoch = tagSaveEpoch;
+    const result = await api("sync-tags", {
+      force: manual,
+      tags_only: tagsOnly,
+      watch_id: watchId ?? null,
+    });
+    if (!tagsOnly) nextTrashCheck = Date.now() + 15000;
+    if (result.trash_count !== undefined)
+      $("#trashCount").textContent = result.trash_count;
+    const shared = new Map((result.shared_roots || []).map((r) => [r.root, r]));
+    const statusChanged = state.roots.some((root) => {
+      const entry = shared.get(root.id);
+      return (
+        Boolean(root.shared_tags) !== Boolean(entry?.enabled) ||
+        (root.sync_error || "") !== (entry?.error || "")
+      );
+    });
+    const refreshWatched = () => {
+      if (
+        saveEpoch !== tagSaveEpoch ||
+        !result.watched ||
+        editor.dataset.fileId !== String(result.watched.id)
+      )
+        return;
+      const { id, tags } = result.watched;
+      const file = fileById(id);
+      if (file) file.tags = tags;
+      refreshTagEditor(editor, id, tags);
+    };
+    refreshWatched();
+    if (
+      manual ||
+      result.changed ||
+      statusChanged ||
+      (result.revision && result.revision !== Catalog.summary?.revision) ||
+      (state.view === "trash" &&
+        (!tagsOnly || (result.trash_revision !== undefined && result.trash_revision !== state.trashRevision)))
+    )
+      await load();
+    refreshWatched();
     if (result.errors.length) {
       $("#sharedTags").classList.add("sync-warning");
       $("#sharedTags").title = result.errors
@@ -239,14 +309,34 @@ async function synchronizeShared(manual = false) {
         );
     } else {
       $("#sharedTags").classList.remove("sync-warning");
-      if (manual) toast("共享标签已同步");
+      if (manual)
+        toast(result.pending_moves
+          ? "改名后的标签正在后台同步"
+          : result.pending_tags?.length
+            ? "部分素材库正在后台同步"
+            : "共享标签已同步");
     }
+    return result;
   } catch (error) {
     if (manual) toast(error.message);
   } finally {
     syncBusy = false;
     $("#syncTags").disabled = false;
   }
+}
+async function watchSharedTags() {
+  // 长请求只等待本机通知；超时后对账，兼容不支持通知或漏报的 NAS。
+  const result = await synchronizeShared();
+  if (Number.isInteger(result?.cursor) && !document.hidden) {
+    try {
+      const wait = await api("wait-tags", { after: result.cursor });
+      if (wait.waited) {
+        setTimeout(watchSharedTags, 0);
+        return;
+      }
+    } catch {}
+  }
+  setTimeout(watchSharedTags, 2000);
 }
 function openSharedSettings() {
   const panel = $("#sharedRoots");
@@ -367,7 +457,9 @@ function renderTrashView() {
   const list = $("#trashItems");
   list.replaceChildren();
   $("#trashSummary").textContent =
-    "回收站 " + rows.length + " 个素材 · 还原前会检查同名文件，不会覆盖";
+    "回收站 " + rows.length + " 个素材 · 还原前会检查同名文件，不会覆盖" +
+    (state.trashPending ? " · 部分目录正在后台读取" : "") +
+    (state.trashErrors ? " · 部分目录暂不可访问" : "");
   $("#emptyTrash").disabled = !state.trashEntries?.length;
   for (const item of rows) {
     const card = el(
@@ -503,6 +595,13 @@ async function purgeMaterials(all = false) {
         : ""),
   );
 }
+const posterCancels = new WeakMap();
+
+function cancelServerPosters(container) {
+  for (const image of container.querySelectorAll(".server-poster"))
+    posterCancels.get(image)?.();
+}
+
 function loadServerPoster(box, file) {
   if (box.querySelector(".server-poster")) return;
   const image = el("img", "server-poster");
@@ -511,42 +610,66 @@ function loadServerPoster(box, file) {
   box.classList.add("poster-loading");
   box.setAttribute("aria-busy", "true");
   image.decoding = "async";
-  let attempts = 0;
+  let attempts = 0,
+    retryTimer,
+    stopped = false,
+    settled = () => {};
+  posterCancels.set(image, () => {
+    stopped = true;
+    clearTimeout(retryTimer);
+    image.onload = image.onerror = null;
+    image.removeAttribute("src");
+    settled();
+    posterCancels.delete(image);
+  });
   image.onload = () => {
+    settled();
+    posterCancels.delete(image);
     image.classList.add("poster-ready");
     box.classList.remove("poster-loading");
     box.setAttribute("aria-busy", "false");
     box.querySelector(".placeholder")?.remove();
     box.querySelector(".preview-note")?.remove();
   };
-  const load = () => {
-    const client =
-      typeof Catalog !== "undefined"
-        ? "&client=" +
-          Catalog.client +
-          (box.closest("#nearbyStrip") ? ":strip" : "")
-        : "";
-    image.src =
-      "/preview-image/" +
-      file.id +
-      "?modified=" +
-      file.modified +
-      client +
-      "&retry=" +
-      attempts;
-  };
+  const load = () =>
+    new Promise((resolve) => {
+      if (stopped || !box.isConnected) {
+        resolve();
+        return;
+      }
+      // 请求被浏览器取消时可能没有回调；保留超时以便队列继续处理。
+      const timeout = setTimeout(resolve, 1700);
+      settled = () => {
+        clearTimeout(timeout);
+        resolve();
+      };
+      const client =
+        typeof Catalog !== "undefined"
+          ? "&client=" +
+            Catalog.client +
+            (box.closest("#nearbyStrip") ? ":strip" : "")
+          : "";
+      image.src =
+        "/preview-image/" +
+        file.id +
+        "?modified=" +
+        file.modified +
+        client +
+        "&wait=1&retry=" +
+        attempts;
+    });
   image.onerror = () => {
+    settled();
     image.classList.remove("poster-ready");
     if (!box.isConnected) return;
     const rect = box.getBoundingClientRect();
     if (attempts++ < 30 && rect.bottom > 0 && rect.top < innerHeight + 200) {
-      setTimeout(
-        () => {
-          if (box.isConnected) load();
-        },
-        Math.min(4, attempts) * 500,
-      );
+      retryTimer = setTimeout(() => {
+        if (box.isConnected && image.isConnected && !stopped)
+          makeThumb(box, load);
+      }, Math.min(8, attempts) * 125);
     } else {
+      posterCancels.delete(image);
       image.remove();
       box.classList.remove("poster-loading");
       box.setAttribute("aria-busy", "false");
@@ -555,7 +678,7 @@ function loadServerPoster(box, file) {
     }
   };
   box.prepend(image);
-  load();
+  return load();
 }
 async function prepareCompatible(file, active) {
   while (active()) {
@@ -563,6 +686,7 @@ async function prepareCompatible(file, active) {
       const result = await api("prepare", {
         id: file.id,
         async: true,
+        wait: true,
         client:
           typeof Catalog !== "undefined" ? Catalog.client + ":preview" : null,
       });
@@ -575,23 +699,39 @@ async function prepareCompatible(file, active) {
   throw new Error("预览已取消");
 }
 
+function showPreviewWaiting(file, player, message) {
+  const cached = previewPoster(file);
+  const status = el("p", "preview-loading", message);
+  if (cached) {
+    const image = el("img");
+    image.alt = file.name;
+    image.src = cached;
+    player.replaceChildren(image, status);
+  } else {
+    player.replaceChildren(status);
+  }
+}
+
 async function playPreviewMedia(file, player, generation) {
   const active = () => generation === previewGeneration && $("#preview").open;
   if (hasStaticPreview(file) && file.kind !== "image") {
     const image = el("img");
     image.alt = file.name;
-    image.src = "/preview-image/" + file.id;
-    image.onerror = () => {
-      if (active())
+    player.append(image);
+    loadInteractivePoster(
+      image,
+      file,
+      active,
+      () =>
         player.replaceChildren(
           el(
             "p",
             "preview-loading",
             "此文件暂无法生成预览，可用系统应用打开原文件。",
           ),
-        );
-    };
-    player.append(image);
+        ),
+      previewPoster(file),
+    );
     return;
   }
   if (!["video", "audio", "image"].includes(file.kind)) {
@@ -612,18 +752,17 @@ async function playPreviewMedia(file, player, generation) {
     attempted = true;
     media.pause?.();
     media.removeAttribute("src");
-    player.replaceChildren(
-      el(
-        "p",
-        "preview-loading",
-        "正在生成兼容预览，首次需要等待。原文件保持不变，可先浏览其他素材。",
-      ),
+    showPreviewWaiting(
+      file,
+      player,
+      "正在生成兼容预览，首次需要等待。",
     );
     try {
       const result = await prepareCompatible(file, active);
       if (!active()) return;
       file.compatible = true;
-      media.src = result.url;
+      media.src =
+        result.url + "?v=" + encodeURIComponent(informationKey(file));
       player.replaceChildren(media);
       media.play().catch(() => {});
     } catch (error) {
@@ -654,10 +793,30 @@ async function playPreviewMedia(file, player, generation) {
   };
   if (file.kind === "image") {
     media.alt = file.name;
-    media.src = webImageExtensions.has(file.ext)
-      ? "/media/" + file.id
-      : "/preview-image/" + file.id;
-    player.append(media);
+    const cached = previewPoster(file);
+    if (!webImageExtensions.has(file.ext)) {
+      player.append(media);
+      loadInteractivePoster(media, file, active, media.onerror, cached);
+    } else if (cached) {
+      // 先显示本地缩略图，原图就绪后替换。
+      const placeholder = el("img");
+      placeholder.alt = file.name;
+      placeholder.src = cached;
+      player.append(placeholder);
+      media.onload = () => {
+        if (active()) player.replaceChildren(media);
+      };
+      media.onerror = () => {
+        if (active())
+          player.append(
+            el("p", "preview-loading", "原图暂不可读，正在显示缓存缩略图。"),
+          );
+      };
+      media.src = mediaSource(file);
+    } else {
+      media.src = mediaSource(file);
+      player.append(media);
+    }
   } else {
     media.controls = true;
     media.autoplay = true;
@@ -742,7 +901,7 @@ function enableServerHover(box, file, source = {}) {
         "?position=" +
         position +
         (typeof Catalog !== "undefined"
-          ? "&client=" + Catalog.client + "&interactive=1"
+          ? "&client=" + Catalog.client
           : "");
   };
   const update = (event) => {
@@ -820,6 +979,9 @@ function initializeFeatures() {
       safe(recycleMaterials)();
     }
   });
-  setInterval(() => synchronizeShared(false), 15000);
-  setTimeout(() => synchronizeShared(false), 1500);
+  // 标签和回收站分开检查，避免频繁读取 NAS 上的回收站。
+  setTimeout(watchSharedTags, 0);
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden) synchronizeShared();
+  });
 }

@@ -205,6 +205,7 @@ const Catalog = (() => {
     clearInfoQueue();
     observer?.disconnect();
     const gallery = $("#gallery");
+    cancelServerPosters(gallery);
     gallery.replaceChildren();
     gallery.scrollTop = 0;
     gallery.classList.add("virtual-gallery");
@@ -244,7 +245,7 @@ const Catalog = (() => {
     } else syncFiles();
     renderCatalogHeader(current.folders, 0, false);
     sidebar();
-    inspect();
+    inspect(fileById(state.selected));
     try {
       await page(current, 0);
       if (model !== current) return;
@@ -252,7 +253,7 @@ const Catalog = (() => {
       current.canvas.style.height = geometry().height + "px";
       gallery.scrollTop = scrollTop;
       draw(true);
-      inspect();
+      inspect(fileById(state.selected));
     } catch (error) {
       if (error.name === "AbortError" || model !== current) return;
       if (error.changed) {
@@ -291,6 +292,7 @@ const Catalog = (() => {
     });
   }
   function release(node) {
+    cancelServerPosters(node);
     const thumb = node.querySelector(".thumb");
     if (thumb) observer?.unobserve(thumb);
     if (activeHoverBox && node.contains(activeHoverBox)) stopHoverPreview();
@@ -302,7 +304,7 @@ const Catalog = (() => {
   }
   function draw(refresh = false) {
     const current = model;
-    if (!current || state.view === "trash") return;
+    if (!current?.ready || state.view === "trash") return;
     const viewport = geometry();
     current.canvas.style.height = viewport.height + "px";
     for (const [index, node] of current.drawn)
@@ -432,6 +434,12 @@ const Catalog = (() => {
     const index = file.__catalogIndex,
       start = Math.max(0, Math.min(index - 20, current.total - 41)),
       end = Math.min(current.total, start + 41);
+    // 先打开已选素材，再补附近列表；不让另一页拖住原片加载。
+    previewBase = index;
+    previewTotal = current.total;
+    previewSequence = [file];
+    preview(file, true);
+    const generation = previewGeneration;
     const needed = [
       ...new Set([
         Math.floor(start / PAGE),
@@ -441,17 +449,24 @@ const Catalog = (() => {
     needed.forEach((number) => current.protectedPages.add(number));
     try {
       await Promise.all(needed.map((number) => page(current, number)));
-      if (request !== previewSerial || current !== model) return;
-      previewSequence = [];
+      if (
+        request !== previewSerial ||
+        current !== model ||
+        generation !== previewGeneration ||
+        !$("#preview").open
+      )
+        return;
+      const sequence = [];
       for (let ordinal = start; ordinal < end; ordinal++) {
         const item = current.pages.get(Math.floor(ordinal / PAGE))?.[
           ordinal % PAGE
         ];
-        if (item) previewSequence.push(item);
+        if (item) sequence.push(item);
       }
+      if (!sequence.some((item) => item.id === file.id)) return;
+      previewSequence = sequence;
       previewBase = start;
-      previewTotal = current.total;
-      preview(file, true);
+      renderNearby(file, true);
     } catch (error) {
       if (error.name !== "AbortError") toast(error.message);
     } finally {
@@ -494,6 +509,8 @@ const Catalog = (() => {
     if (!summary) return;
     $("#total").textContent = summary.total;
     $("#favcount").textContent = summary.favorites;
+    for (const kind of ["video", "image", "audio"])
+      $("#" + kind + "Count").textContent = summary.kind_counts?.[kind] ?? 0;
     document
       .querySelectorAll("[data-view]")
       .forEach((button) =>

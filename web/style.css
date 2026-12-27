@@ -1461,9 +1461,17 @@ header .breadcrumb {
   overflow: hidden;
 }
 #player {
+  position: relative;
   min-height: 0;
   overflow: hidden;
   padding: 14px;
+}
+#player > img + .preview-loading {
+  position: absolute;
+  bottom: 8px;
+  padding: 5px 12px;
+  border-radius: 8px;
+  background: #111315e6;
 }
 #player > video,
 #player > img {

@@ -1,0 +1,12 @@
+[package]
+name = "materialcenter-meshopt-preview"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[lib]
+name = "materialcenter_meshopt_preview"
+crate-type = ["cdylib"]
+
+[dependencies]
+meshopt = "=0.7.0"

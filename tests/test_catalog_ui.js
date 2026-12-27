@@ -10,12 +10,16 @@ const errors = [],
 const vc = new VirtualConsole();
 vc.on("jsdomError", (e) => errors.push(e));
 const count = 120000;
+let remoteTags = "",
+  savedTags;
+const syncRequests = [];
 const fixtureKind = process.env.CATALOG_FIXTURE_KIND || "other";
 const summary = {
   revision: "fixture-1",
   version: "1.3.0",
   token: "offline",
   total: count,
+  kind_counts: { video: 4, image: 7 },
   favorites: 0,
   total_size: count * 1024,
   tags: [],
@@ -140,7 +144,7 @@ const dom = new JSDOM(html, {
               ext: fixtureKind === "video" ? "mp4" : "txt",
               size: 1024,
               modified: 100,
-              tags: "",
+              tags: offset + i + 1 === 1 ? remoteTags : "",
               favorite: 0,
             }),
           ),
@@ -149,9 +153,21 @@ const dom = new JSDOM(html, {
       } else if (u.pathname.startsWith("/api/metadata/"))
         result = { width: 1920, height: 1080, duration: 10, codec: "h264" };
       else if (u.pathname === "/api/preview-focus") result = { ok: true };
-      else if (u.pathname === "/api/sync-tags")
-        result = { changed: 0, trash_count: 0, errors: [] };
-      else throw Error("Unexpected offline request " + url);
+      else if (u.pathname === "/api/sync-tags") {
+        const body = JSON.parse(options.body);
+        syncRequests.push(body);
+        result = {
+          changed: false,
+          revision: summary.revision,
+          errors: [],
+          watched: Number(body.watch_id) === 1 ? { id: 1, tags: remoteTags } : undefined,
+        };
+      } else if (u.pathname === "/api/update") {
+        savedTags = JSON.parse(options.body);
+        remoteTags = "我的草稿, 同事新增";
+        summary.revision = "fixture-3";
+        result = { tags: remoteTags };
+      } else throw Error("Unexpected offline request " + url);
       return { ok: true, status: 200, json: async () => result };
     };
   },
@@ -177,6 +193,10 @@ async function until(test, label) {
     await until(
       () => w.document.querySelector(".directory-card"),
       "initial folders",
+    );
+    assert.deepEqual(
+      ["video", "image", "audio"].map((kind) => w.document.getElementById(kind + "Count").textContent),
+      ["4", "7", "0"],
     );
     assert.equal(
       ev("state.files.length"),
@@ -234,6 +254,30 @@ async function until(test, label) {
     );
     assert.equal(ev("state.selected"), 10);
     await ev("MaterialSelection.click(fileById(1),{})");
+    ev("inspect(fileById(1))");
+    const editor = w.document.querySelector("#inspectTags");
+    editor.focus();
+    editor.value = "我的草稿";
+    remoteTags = "同事新增";
+    summary.revision = "fixture-2";
+    await ev("synchronizeShared()");
+    assert.equal(editor.value, "我的草稿");
+    assert.equal(editor.defaultValue, "");
+    assert.equal(syncRequests.at(-1).force, false);
+    assert.equal(syncRequests.at(-1).watch_id, 1);
+    await ev("saveTagEditor(document.querySelector('#inspectTags'),fileById(1))");
+    assert.equal(editor.dataset.fileId, "1", "editor still belongs to the selected asset");
+    assert.equal(savedTags.base_tags, "");
+    assert.equal(savedTags.tags, "我的草稿");
+    assert.equal(editor.value, "我的草稿, 同事新增");
+    remoteTags = "同事再次修改";
+    await ev("synchronizeShared()");
+    assert.equal(editor.value, "同事再次修改", "clean editor shows incoming tags");
+    editor.blur();
+    await until(
+      () => w.document.querySelector('#gallery .thumb[data-id="1"]'),
+      "gallery after tag updates",
+    );
     const thumb = w.document.querySelector('#gallery .thumb[data-id="1"]');
     thumb.getBoundingClientRect = () => ({
       left: 0,
@@ -262,6 +306,19 @@ async function until(test, label) {
     poster.dispatchEvent(new w.Event("load"));
     assert.equal(w.getComputedStyle(poster).visibility, "visible");
     assert.equal(thumb.getAttribute("aria-busy"), "false");
+    const released = ev(`
+      (() => {
+        const box = document.createElement("div");
+        document.body.append(box);
+        const pending = loadServerPoster(box, fileById(1));
+        const img = box.querySelector("img");
+        if (!img.src.includes("wait=1")) throw Error("missing bounded wait");
+        cancelServerPosters(box);
+        box.remove();
+        return pending.then(() => !img.hasAttribute("src"));
+      })()
+    `);
+    assert.equal(await released, true, "cancelling a poster releases its request");
     const rect = {
       left: 0,
       right: 800,
@@ -375,11 +432,16 @@ async function until(test, label) {
     gallery.scrollTop = 0;
     gallery.dispatchEvent(new w.Event("scroll"));
     await until(() => w.document.querySelector('[data-id="1"]'), "return page");
-    await ev("Catalog.open(fileById(160))");
+    const nearbyOpening = ev("Catalog.open(fileById(160))");
+    assert.equal(w.document.querySelector("#preview").open, true,
+      "opening the chosen file does not wait for nearby pages");
+    assert.equal(ev("state.selected"), 160);
+    await nearbyOpening;
     await ev("Catalog.step(1)");
     await until(() => ev("state.selected") === 161, "cross-page preview");
     w.document.querySelector("#preview").close();
-    summary.revision = "fixture-2";
+    const previousRevision = summary.revision;
+    summary.revision = "fixture-4";
     await ev("load(false)");
     await ev("Catalog.open(fileById(320))");
     const staleRequest = new URL(
@@ -388,7 +450,7 @@ async function until(test, label) {
     );
     assert.equal(
       staleRequest.searchParams.get("revision"),
-      "fixture-1",
+      previousRevision,
       "an old page cache must request its original revision",
     );
     await ev("render()");

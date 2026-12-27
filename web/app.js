@@ -2,6 +2,8 @@ document.documentElement.dataset.platform =
   window.desktopLibrary?.platform ||
   (/Windows/.test(navigator.userAgent) ? "win32" : "mac");
 const $ = (s) => document.querySelector(s);
+if (document.documentElement.dataset.platform === "win32")
+  $("#folderPath").placeholder = String.raw`例如 D:\素材 或 \\NAS\共享\素材`;
 const pathBasename = LibraryFolders.basename;
 const state = {
   files: [],
@@ -129,6 +131,9 @@ async function load(renderView = true) {
   if (state.view === "trash") {
     const bin = await api("trash");
     state.trashEntries = bin.items;
+    state.trashRevision = bin.trash_revision;
+    state.trashPending = bin.pending_roots?.length || 0;
+    state.trashErrors = bin.errors?.length || 0;
     $("#trashCount").textContent = bin.items.length;
   }
   for (const root of state.roots) {
@@ -319,8 +324,8 @@ function createFileCard(f) {
 
 let thumbQueue = [],
   activeThumbs = 0;
-function makeThumb(box) {
-  thumbQueue.push({ box, version: renderVersion });
+function makeThumb(box, run = () => drawThumb(box)) {
+  thumbQueue.push({ box, run, version: renderVersion });
   drainThumbs();
 }
 function drainThumbs() {
@@ -328,7 +333,7 @@ function drainThumbs() {
     const job = thumbQueue.shift();
     if (job.version !== renderVersion || !job.box.isConnected) continue;
     activeThumbs++;
-    drawThumb(job.box).finally(() => {
+    job.run().finally(() => {
       activeThumbs--;
       drainThumbs();
     });
@@ -339,7 +344,7 @@ async function drawThumb(box) {
   if (!file) return;
   queueInformation(file);
   if (hasStaticPreview(file) || file.kind === "video")
-    loadServerPoster(box, file);
+    return loadServerPoster(box, file);
 }
 
 async function update(f, patch) {
@@ -355,6 +360,40 @@ async function update(f, patch) {
   if ($("#preview").open) {
     $("#favoriteButton").textContent = f.favorite ? "★ 已收藏" : "☆ 加入收藏";
   } else render();
+}
+
+// 草稿的基线独立于刷新后的素材对象，保存时保留同事新增的标签。
+let tagSaveEpoch = 0;
+function refreshTagEditor(input, id, value) {
+  const key = String(id);
+  if (input.dataset.fileId === key && input.value !== input.defaultValue) return;
+  input.dataset.fileId = key;
+  input.defaultValue = value;
+  input.value = value;
+}
+async function saveTagEditor(input, file) {
+  const draft = input.value;
+  tagSaveEpoch++;
+  try {
+    const actual = await api("update", {
+      id: file.id,
+      tags: draft.trim(),
+      base_tags: input.defaultValue,
+    });
+    file.tags = actual.tags;
+    const current = fileById(file.id);
+    if (current) current.tags = actual.tags;
+    if (input.dataset.fileId === String(file.id)) {
+      const saved = input.value === draft;
+      const value = saved ? actual.tags : input.value;
+      input.defaultValue = saved ? actual.tags : draft;
+      input.value = value;
+    }
+    await load();
+    toast("标签已保存");
+  } finally {
+    tagSaveEpoch++;
+  }
 }
 let previewSequence = [],
   previewStripObserver = null;
@@ -396,18 +435,15 @@ function preview(f, keepSequence = false) {
   $("#favoriteButton").onclick = safe(() =>
     update(f, { favorite: f.favorite ? 0 : 1 }),
   );
-  $("#tagInput").value = f.tags;
-  $("#saveTags").onclick = safe(async () => {
-    await update(f, { tags: $("#tagInput").value.trim() });
-    toast("标签已保存");
-  });
+  refreshTagEditor($("#tagInput"), f.id, f.tags);
+  $("#saveTags").onclick = safe(() => saveTagEditor($("#tagInput"), f));
   $("#reveal").onclick = safe(() => api("reveal", { id: f.id }));
   $("#openExternal").onclick = safe(() => api("open", { id: f.id }));
   if (!$("#preview").open) $("#preview").showModal();
   queueInformation(f, true);
   refreshCardInformation(f);
-  renderNearby(f, keepSequence);
   playPreviewMedia(f, player, previewGeneration);
+  renderNearby(f, keepSequence);
 }
 function inspect(f) {
   notifyNativeSelection(f);
@@ -472,15 +508,12 @@ function inspect(f) {
     ...tags(f).map((t) => el("span", "tag-chip", t)),
   );
   $("#inspectFavorite").textContent = f.favorite ? "★ 已收藏" : "☆ 加入收藏";
-  $("#inspectTags").value = f.tags;
+  refreshTagEditor($("#inspectTags"), f.id, f.tags);
   $("#inspectPreview").onclick = () => preview(f);
   $("#inspectFavorite").onclick = safe(() =>
     update(f, { favorite: f.favorite ? 0 : 1 }),
   );
-  $("#inspectSave").onclick = safe(async () => {
-    await update(f, { tags: $("#inspectTags").value.trim() });
-    toast("标签已保存");
-  });
+  $("#inspectSave").onclick = safe(() => saveTagEditor($("#inspectTags"), f));
   $("#inspectReveal").onclick = safe(() => api("reveal", { id: f.id }));
   $("#inspectOpen").onclick = safe(() => api("open", { id: f.id }));
 }
@@ -505,7 +538,9 @@ $("#emptyAdd").onclick = connect;
 $("#closeConnect").onclick = () => $("#connect").close();
 $("#closePreview").onclick = () => $("#preview").close();
 $("#preview").addEventListener("close", () => {
+  delete $("#tagInput").dataset.fileId;
   previewStripObserver?.disconnect();
+  cancelServerPosters($("#nearbyStrip"));
   $("#nearbyStrip").replaceChildren();
   unloadPlayer();
   previewSequence = [];
@@ -979,6 +1014,7 @@ document.addEventListener("visibilitychange", () => {
 function renderNearby(current, focusCurrent = false) {
   previewStripObserver?.disconnect();
   const strip = $("#nearbyStrip");
+  cancelServerPosters(strip);
   strip.replaceChildren();
   const index = previewSequence.findIndex((f) => f.id === current.id);
   const range = LibraryFolders.neighborRange(previewSequence.length, index);
